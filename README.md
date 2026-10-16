@@ -337,6 +337,33 @@ Laya's recall per class on the random split:
 5. **Rare classes are still near zero:** Analysis, Backdoor, Worms and Shellcode. The training loss has no class weighting, and these classes are 0.1-0.6% of training flows.
 6. **Speed:** 15-22 ms per flow and about 198 flows/s batched on an H100, against 3.4 ms and 2.09M flows/s for XGBoost on CPU.
 
+### 5.4 Laya with rare-class oversampling
+
+Laya's training loop has no class weighting, so `laya_ft.py train --oversample 5000` resamples each attack class (with replacement) up to min(5,000, 20 x its count). On the random split this takes Worms from 165 to 3,300, Analysis from 269 to 5,000 and DoS from 3,009 to 5,000. Everything else is unchanged: 1 question, full data, 3 epochs, seed 0. Results files: `results/laya/laya_1q_full_oversample_*_s0.json`.
+
+| Split | Laya variant | T2 macro-F1 | T2 accuracy | T1 TPR @1% FPR | T1 TPR @0.1% FPR | T1 ECE | T3 AUPRC |
+|---|---|---|---|---|---|---|---|
+| random | plain | 0.405 | 0.910 | 0.686 | **0.369** | **0.0047** | 0.209 |
+| random | **oversampled** | **0.554** | **0.916** | 0.681 | 0.305 | 0.0066 | 0.204 |
+| random | best baseline | 0.575 (RF) | 0.925 (XGB) | 0.758 (XGB) | 0.395 (XGB) | 0.0015 (XGB) | 0.474 (RF) |
+| time | plain | 0.359 | **0.893** | **0.774** | **0.380** | **0.0333** | 0.155 |
+| time | **oversampled** | **0.515** | 0.868 | 0.732 | 0.334 | 0.0474 | 0.165 |
+| time | best baseline | 0.541 (RF) | 0.905 (XGB) | 0.836 (XGB) | 0.419 (XGB) | 0.0262 (XGB) | 0.416 (RF) |
+
+Per-class recall, random split:
+
+| Class | Benign | Analysis | Backdoor | DoS | Exploits | Fuzzers | Generic | Recon | Shellcode | Worms |
+|---|---|---|---|---|---|---|---|---|---|---|
+| plain | 0.959 | 0.013 | 0.000 | 0.029 | 0.784 | 0.920 | 0.613 | 0.515 | 0.164 | 0.000 |
+| oversampled | 0.972 | **0.610** | **0.484** | **0.133** | 0.743 | 0.823 | 0.654 | 0.524 | **0.461** | **0.521** |
+
+**What oversampling shows**
+
+1. **It fixes categorisation.** Macro-F1 rises from 0.405 to 0.554 (random split) and from 0.359 to 0.515 (time split), within 0.02-0.03 of the best tree model. The rare classes go from about zero recall to 0.46-0.61.
+2. **It costs strict-threshold detection and calibration.** T1 TPR at 0.1% FPR falls from 0.369 to 0.305 (random) and from 0.380 to 0.334 (time). ECE also worsens. The duplicated rare-class flows make the model less certain on the benign/attack boundary. Duplicates may also have leaked into Laya's calibration slice.
+3. **DoS is still mostly predicted as Exploits** (457 of 860 on the random split), so DoS detection does not improve. These two classes likely overlap at the flow-feature level; the tree models confuse them too.
+4. **Practical reading:** use the plain checkpoint for the block/allow decision (T1), and the oversampled one when the attack type matters (T2).
+
 ---
 
 ## 6. Repository layout
@@ -434,7 +461,7 @@ qsub -N laya-rand -o logs/rand.out -e logs/rand.err \
 - [x] Classical baselines on 3 tasks, 5 seeds, with and without the strong features
 - [x] Laya zero-shot and pilot fine-tunes; one question chosen over three
 - [x] Full Laya fine-tunes, both splits (seed 0)
-- [ ] Class-weighted or rebalanced Laya training for rare classes
+- [x] Rare-class oversampling for Laya (fixes T2, costs low-FPR T1)
 - [ ] More Laya seeds; input-length variants (top 10 / 20 / 40 features) for the latency-versus-quality curve
 - [ ] SecureBERT fine-tuned as a same-size encoder baseline
 - [ ] Robustness: swap category names against their definitions at test time; perturb timing features

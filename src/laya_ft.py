@@ -67,11 +67,25 @@ def build(a):
 def train(a):
     from laya.train import TrainConfig, finetune
     src = Path(a.data) / "train.jsonl"
-    if a.frac < 1.0:
+    if a.frac < 1.0 or a.oversample:
         lines = src.read_text().splitlines()
-        random.Random(a.seed).shuffle(lines)
+        rng = random.Random(a.seed)
+        rng.shuffle(lines)
+        lines = lines[: int(len(lines) * a.frac)]
+        if a.oversample:
+            # upsample rare classes (with replacement) to min(N, 20x their count)
+            # ponytail: duplicates can land in Laya's calibration slice; switch to a loss weight if temperatures look off
+            by = {}
+            for ln in lines:
+                by.setdefault(json.loads(ln)["y"], []).append(ln)
+            for y, ls in by.items():
+                target = min(a.oversample, 20 * len(ls))
+                if y != 0 and len(ls) < target:
+                    lines += rng.choices(ls, k=target - len(ls))
+            rng.shuffle(lines)
+            print("oversampled class counts:", {y: min(a.oversample, 20 * len(ls)) if y and len(ls) < a.oversample else len(ls) for y, ls in sorted(by.items())})
         src = Path(a.out + "_subset.jsonl")
-        src.write_text("\n".join(lines[: int(len(lines) * a.frac)]) + "\n")
+        src.write_text("\n".join(lines) + "\n")
     cfg = TrainConfig(epochs=a.epochs, micro_batch=a.micro_batch, grad_accum=a.grad_accum, seed=a.seed,
                       max_len=a.max_len, loss=a.loss, shuffle_options=("choice",), log_every=200)
     t0 = time.time()
@@ -185,6 +199,7 @@ if __name__ == "__main__":
     t.add_argument("--seed", type=int, default=0); t.add_argument("--max-len", type=int, default=768)
     t.add_argument("--micro-batch", type=int, default=32); t.add_argument("--grad-accum", type=int, default=2)
     t.add_argument("--loss", default="rlcd")
+    t.add_argument("--oversample", type=int, default=0)
     e = sub.add_parser("eval"); e.add_argument("data"); e.add_argument("ckpt")
     e.add_argument("--pool-n", type=int, default=0); e.add_argument("--max-len", type=int, default=0)
     e.add_argument("--out", default="")
