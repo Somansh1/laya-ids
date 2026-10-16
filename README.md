@@ -1,0 +1,421 @@
+# Laya-IDS: a calibrated decision model for network intrusion detection
+
+This project fine-tunes **Laya**, an open-source *decision model*, on network-flow data from **CIC-UNSW-NB15**. It compares Laya against classical intrusion-detection baselines on three things: detection quality at very low false-alarm rates, calibration, and latency.
+
+A decision model reads text plus a typed question and returns calibrated probabilities over the answers in a single forward pass. It never generates text. The question this project asks: can that kind of model match tuned tree ensembles on flow-level attack detection, and what does it cost in speed?
+
+> **Status (16 Oct 2026):** dataset analysis, cleaning, splits and all classical baselines are done. Laya zero-shot and 10%-data pilot runs are done. Full Laya fine-tuning runs (both splits, 3 epochs) are in progress on an H100. Every number below is a real measurement from this repo's code; nothing is projected.
+
+---
+
+## Contents
+
+1. [Background: what a decision model is](#1-background-what-a-decision-model-is)
+2. [Dataset](#2-dataset)
+3. [Architecture](#3-architecture)
+4. [Methodology](#4-methodology)
+5. [Results so far](#5-results-so-far)
+6. [Repository layout](#6-repository-layout)
+7. [Reproducing the pipeline](#7-reproducing-the-pipeline)
+8. [Roadmap](#8-roadmap)
+9. [References](#9-references)
+
+---
+
+## 1. Background: what a decision model is
+
+| | Classical classifier (XGBoost, MLP) | Generative LLM | Decision model (Laya, Jev) |
+|---|---|---|---|
+| Input | Fixed numeric feature vector | Free text | Free text (the "state") plus typed questions |
+| Output | Class scores | Generated text, which must be parsed | Probabilities over each question's options |
+| Calibration | Usually needs post-hoc fitting | Poor; often over-confident | Trained for it (RL against proper scoring rules), plus fitted temperatures |
+| Speed | Microseconds to milliseconds | Seconds | Tens of milliseconds |
+| New task | Retrain on a new feature schema | Change the prompt | Change the question; fine-tune for accuracy |
+
+**Laya** (Apache-2.0) is built on a ModernBERT-large encoder, about 421M parameters for the English checkpoint. It supports three question types:
+
+- `choice`: pick one of N labelled options, each with an optional definition.
+- `noul`: the probability that a statement is true.
+- `score`: an ordinal level.
+
+Sources: repository [NandhaKishorM/laya](https://github.com/NandhaKishorM/laya), weights [convaiinnovations/laya](https://huggingface.co/convaiinnovations/laya). The vendor reports about 33-40 ms per question on a T4 GPU.
+
+**Why it matters for intrusion detection.** A security decision is useful only if it arrives fast enough to act on, and if its confidence can be trusted enough to block automatically. Attacks are rare, so the operating point that matters is a **very low false positive rate**. At 1% FPR, a service seeing a million benign flows a day raises 10,000 false alarms a day. We therefore report detection rate (TPR) at 1% and 0.1% FPR, and calibration, rather than accuracy.
+
+---
+
+## 2. Dataset
+
+### 2.1 Source
+
+**CIC-UNSW-NB15** (Canadian Institute for Cybersecurity, 2024): the original UNSW-NB15 packet captures (UNSW Canberra, 2015, IXIA PerfectStorm traffic generator) re-processed with **CICFlowMeter**.
+
+| File | Rows | Columns | Contents |
+|---|---|---|---|
+| `CICFlowMeter_out.csv` | 3,540,241 | 84 | All extracted flows: 7 identifier columns (Flow ID, Src/Dst IP, Src/Dst Port, Protocol, Timestamp), 76 flow features, and the label |
+| `Data.csv` | 447,915 | 76 | The publisher's 80/20 benign-to-attack subset; features only |
+| `Label.csv` | 447,915 | 1 | Numeric labels for `Data.csv` |
+| `Readme.txt` | | | Label mapping: 0 Benign, 1 Analysis, 2 Backdoor, 3 DoS, 4 Exploits, 5 Fuzzers, 6 Generic, 7 Reconnaissance, 8 Shellcode, 9 Worms |
+
+The full dataset requires registration at [unb.ca/cic/datasets/cic-unsw-nb15.html](https://www.unb.ca/cic/datasets/cic-unsw-nb15.html). This repo ships only small samples.
+
+### 2.2 Samples in this repo (`data/sample/`)
+
+| File | What it is |
+|---|---|
+| `CICFlowMeter_out_head100.csv` | First 100 rows of the full file, all 84 columns. Labels in these rows: 73 Benign, 19 Exploits, 4 Reconnaissance, 3 DoS, 1 Generic |
+| `Data_head100.csv` + `Label_head100.csv` | First 100 rows of the publisher's 80/20 subset and their labels |
+| `Readme.txt` | The publisher's label mapping |
+| `laya_train_sample.jsonl` | Three training rows exactly as Laya sees them (Section 3.3) |
+
+The sample is for reading the schema and running the code end to end. It is too small for meaningful metrics.
+
+### 2.3 What exploration found
+
+Produced by `src/explore.py`; full output in `results/explore_report.json`.
+
+| Finding | Detail | Consequence |
+|---|---|---|
+| **Constant columns** | 9 of 76 features never vary: Bwd PSH Flags, Fwd/Bwd URG Flags, URG/CWR/ECE Flag Count, Fwd Bytes/Bulk Avg, Fwd Packet/Bulk Avg, Fwd Bulk Rate Avg | Dropped. **67 features are used.** |
+| **Heavy duplication** | 31.8% of `Data.csv` rows are exact duplicates. In the full file, 47% of benign flows are duplicates (3.44M down to 1.82M) | A random split leaks duplicates across train and test and inflates scores. We deduplicate before splitting |
+| **Conflicting labels** | 15,897 rows share an identical feature vector with a row of a different class | Dropped |
+| **No identifiers in `Data.csv`** | No IPs, ports or timestamps | We rebuild our own splits from the full file, which has timestamps |
+| **Strong single features** | `FWD Init Win Bytes`, `Bwd Init Win Bytes` and `Fwd Seg Size Min` each reach AUROC 0.974 alone | Possible traffic-generator fingerprints. Every baseline is also run without them |
+| **Three capture days** | 22 Jan, 17 Feb and 18 Feb 2015 | Enables a train-on-earlier, test-on-later split |
+| **Small minority classes** | Worms 236, Analysis 385 and Backdoor 452 flows after cleaning | Per-class results for these are noisy |
+
+### 2.4 Class counts after cleaning (full file)
+
+| Class | Raw | After dedup and conflict removal |
+|---|---|---|
+| Benign | 3,450,658 | 1,823,246 |
+| Exploits | 30,951 | 30,808 |
+| Fuzzers | 29,613 | 25,737 |
+| Reconnaissance | 16,735 | 11,975 |
+| Generic | 4,632 | 4,325 |
+| DoS | 4,467 | 4,299 |
+| Shellcode | 2,102 | 1,613 |
+| Backdoor | 452 | 452 |
+| Analysis | 385 | 385 |
+| Worms | 246 | 236 |
+
+The "Raw" column is the publisher's count. The "after" counts are smaller by two separate steps: conflicting rows were removed first, then exact duplicates.
+
+---
+
+## 3. Architecture
+
+### 3.1 End-to-end pipeline
+
+```mermaid
+flowchart LR
+    A[CICFlowMeter_out.csv<br/>3.54M flows, 84 cols] --> B[prep.py<br/>drop constant cols<br/>drop conflicting labels<br/>deduplicate<br/>parse timestamps]
+    B --> C[(flows.parquet<br/>67 features + label<br/>+ split columns)]
+    C --> D[baselines.py<br/>LogReg, TF-IDF, XGBoost,<br/>Random forest, MLP]
+    C --> E[laya_ft.py build<br/>serialise each flow to text<br/>attach typed question]
+    E --> F[laya_ft.py train<br/>fine-tune Laya on H100<br/>fit temperatures]
+    F --> G[laya_ft.py eval<br/>val-chosen thresholds<br/>test + benign pool]
+    D --> H[results/*.jsonl<br/>summarise.py]
+    G --> H
+```
+
+### 3.2 Inside Laya
+
+```mermaid
+flowchart TB
+    S["State (text)<br/>Fwd Seg Size Min=20; Bwd Packets/s=22.84; ..."] --> SEQ
+    Q["Typed question<br/>choice: Which category does this network flow belong to?<br/>options: Benign, Analysis, ..., Worms (each with a definition)"] --> SEQ
+    SEQ["Token sequence<br/>[CLS] &lt;choice&gt; instructions [SEP] [MASK] Benign [MASK] Analysis ... [MASK] Worms [SEP] state ..."] --> ENC["ModernBERT-large encoder<br/>~421M parameters, bf16"]
+    ENC --> MK["Hidden state at each [MASK] option marker"]
+    MK --> HEAD["Decision head (2 layers)<br/>one logit per option"]
+    HEAD --> T["Divide by fitted temperature<br/>(per question type)"]
+    T --> P["Softmax: calibrated probability per option"]
+    P --> D1["T2: category = argmax"]
+    P --> D2["T1: P(attack) = 1 - P(Benign)"]
+    P --> D3["T3: P(DoS) = P(DoS)"]
+```
+
+**Why one question.** Each question is a separate pass through the encoder over the whole flow. We first trained with three questions per flow: attack (`noul`), DoS (`noul`) and category (`choice`). The pilot showed that a single `choice` question gives the same quality and is about 2.5 times faster, with all three task scores derived from its probabilities (Section 5.2).
+
+**Training objective.** Laya's own `laya.train.finetune` loop, with the default `rlcd` loss: a GRPO-style term over noisy logit samples rewarded by a proper scoring rule, plus soft cross-entropy. Option order is shuffled each epoch so the model cannot learn a position prior. After training, temperatures are fitted on a held-out calibration slice and written into the checkpoint.
+
+### 3.3 How a flow becomes text
+
+Each flow is written as `feature=value` pairs, in XGBoost-importance order so the most informative features come first. Values use 4 significant digits. One real training row, from `data/sample/laya_train_sample.jsonl`, truncated:
+
+```json
+{
+  "state": "Fwd Seg Size Min=20; Bwd Packet Length Min=0; Bwd Packets/s=22.84; Total Fwd Packet=10; Bwd Packet Length Max=0; FWD Init Win Bytes=1.638e+04; Packet Length Mean=540.3; ...",
+  "questions": {
+    "category": {
+      "type": "choice",
+      "instructions": "Which category does this network flow belong to?",
+      "criteria": {
+        "Benign": "normal traffic",
+        "Analysis": "port scans, spam and HTML file penetration",
+        "Backdoor": "bypassing authentication to gain covert remote access",
+        "DoS": "making a server or network resource unavailable",
+        "Exploits": "exploiting a known software vulnerability",
+        "Fuzzers": "sending random data to crash a program or network",
+        "Generic": "attacks against block ciphers using collisions",
+        "Reconnaissance": "probing and gathering information",
+        "Shellcode": "a small code payload used to exploit a vulnerability",
+        "Worms": "code that copies itself to spread to other computers"
+      }
+    }
+  },
+  "expected": {"category": "Exploits"},
+  "y": 4
+}
+```
+
+**Token cost.** Measured with Laya's tokenizer on 2,000 training flows:
+
+| Features serialised | Mean tokens | 95th percentile |
+|---|---|---|
+| Top 10 | 88 | 94 |
+| Top 20 | 170 | 178 |
+| Top 40 | 362 | 386 |
+| All 67 | 600 | 639 |
+
+Laya's default input limit is 512 tokens, so we train with `max_len=768`. Latency grows with input length, so the shorter variants are part of the experiment plan.
+
+### 3.4 Target deployment: a two-tier cascade (planned)
+
+```mermaid
+flowchart LR
+    IN[Flows] --> T1["Tier 1: XGBoost<br/>~3 ms per flow, ~2M flows/s batched"]
+    T1 -->|confident benign| ALLOW[Allow]
+    T1 -->|confident attack| BLOCK[Block]
+    T1 -->|uncertain band only| T2["Tier 2: fine-tuned Laya<br/>~14 ms per flow on H100"]
+    T2 --> CAL["Calibrated probability<br/>threshold set at fixed FPR"]
+    CAL --> ACT["Allow / block / escalate"]
+```
+
+Laya is about 4 times slower than XGBoost for a single flow, and far slower in batches, so it cannot score every flow in a flood. In the cascade it sees only the flows that the cheap tier cannot settle. The width of the uncertainty band sets the trade-off between throughput and quality.
+
+---
+
+## 4. Methodology
+
+### 4.1 Splits
+
+Built by `src/prep.py` from the cleaned full file.
+
+| Split | Train | Validation | Test | Held-out benign pool |
+|---|---|---|---|---|
+| **Random** | 279,401 | 39,916 | 79,833 | 1,503,926 |
+| **Time** | 141,135 | 103,137 | 242,330 | 1,416,474 |
+
+- **Random split:** all attacks plus four times as many benign flows (mirroring the publisher's 80/20), stratified 70/10/20 by class.
+- **Time split:** train and validation come from 22 Jan and 17 Feb, test from 18 Feb. Validation keeps up to 100,000 benign flows, so a 0.1% FPR threshold rests on about 100 false positives rather than a handful.
+- **Benign pool:** every benign flow not used above. It measures the *realised* false positive rate of a validation-chosen threshold on more than a million unseen benign flows.
+
+### 4.2 Tasks
+
+| Task | Question | Positive class |
+|---|---|---|
+| **T1** | Is this flow an attack? | Any of the 9 attack classes |
+| **T2** | Which of the 10 categories is it? | Multi-class |
+| **T3** | Is this flow DoS? | DoS only; every other class, attacks included, is negative |
+
+### 4.3 Metrics
+
+- **Detection at a fixed FPR (headline):** the threshold is chosen on **validation** benign flows to hit 1% or 0.1% FPR, then applied unchanged to test. We report test TPR, test FPR and benign-pool FPR.
+- AUROC and AUPRC.
+- **Calibration:** expected calibration error with 10 bins.
+- **T2:** macro-F1, accuracy, per-class recall and the confusion matrix.
+- **Latency:** p50 and p95 for a single flow (batch of 1), and throughput on a batch of 10,000 (baselines) or the full test set (Laya).
+
+### 4.4 Baselines
+
+| Model | Input | Settings |
+|---|---|---|
+| Logistic regression | Signed log(1+x), then standardised | `max_iter=2000` |
+| TF-IDF + logistic regression | The same `feature=value` text Laya sees; each pair is a token | `min_df=2`, saga solver |
+| XGBoost | Raw features | 600 trees, depth 8, learning rate 0.1, subsample 0.8, colsample 0.8, early stopping on validation |
+| Random forest | Raw features | 300 trees |
+| MLP | Signed log, then standardised | Layers (256, 128), early stopping |
+
+XGBoost, random forest and the MLP run with 5 seeds. Logistic regression and TF-IDF are deterministic, so one run each. Every model is run with and without the three strong single features.
+
+---
+
+## 5. Results so far
+
+### 5.1 Classical baselines (complete)
+
+Values are means over 5 seeds where seeds apply; the standard deviation is shown for the main metric. Raw rows are in `results/baselines_*.jsonl` and a longer write-up is in `results/baselines.md`.
+
+**T1: attack vs benign**
+
+| Split | Model | AUROC | TPR @1% FPR | TPR @0.1% FPR | Pool FPR (target 0.1%) | ECE | p50 latency, 1 flow | Throughput |
+|---|---|---|---|---|---|---|---|---|
+| random | **XGBoost** | **0.9940** | **0.758 ± 0.003** | **0.395** | 0.0008 | 0.0015 | 3.4 ms | 2.09M/s |
+| random | Random forest | 0.9932 | 0.710 ± 0.003 | 0.303 | 0.0009 | 0.0054 | 41.6 ms | 69k/s |
+| random | MLP | 0.9925 | 0.699 ± 0.009 | 0.338 | 0.0009 | 0.0028 | 1.5 ms | 380k/s |
+| random | TF-IDF + LR | 0.9915 | 0.676 | 0.228 | n/a | 0.0060 | 0.7 ms | 11k/s |
+| random | Logistic regression | 0.9892 | 0.542 | 0.149 | 0.0009 | 0.0084 | 1.5 ms | 1.02M/s |
+| time | **XGBoost** | **0.9887** | **0.836 ± 0.004** | **0.419** | 0.0014 | 0.0262 | 3.7 ms | 2.07M/s |
+| time | Random forest | 0.9869 | 0.819 ± 0.003 | 0.271 | 0.0010 | 0.0248 | 39.0 ms | 113k/s |
+| time | MLP | 0.9856 | 0.769 ± 0.016 | 0.350 | 0.0015 | 0.0282 | 1.3 ms | 526k/s |
+
+**T3 (DoS vs rest) and T2 (10-class), best models**
+
+| Split | T3 AUPRC | T3 TPR @1% FPR | T2 macro-F1 | T2 accuracy |
+|---|---|---|---|---|
+| random | 0.474 (RF) | 0.553 (RF) | 0.575 (RF) | 0.925 (XGB) |
+| time | 0.416 (RF) | 0.698 (XGB) | 0.541 (RF) | 0.905 (XGB) |
+
+**What the baselines show**
+
+1. **Duplicates inflate results.** XGBoost catches 88.0% of attacks at 1% FPR on the publisher's `Data.csv` with a random split, but 75.8% once duplicates are removed.
+2. **Very low FPR is the hard regime.** AUROC is 0.994, yet only about 40% of attacks are caught at 0.1% FPR.
+3. **Removing the strong single features changes almost nothing.** Every metric moves by 0.02 or less. Their information is duplicated in other features, so their removal does not prove the models learned attack behaviour.
+4. **Shifting to a later day hurts calibration.** On the time split, XGBoost's ECE is about 17 times higher (0.0015 to 0.026), and a 0.1%-FPR threshold realises 0.13-0.16% on the pool.
+5. **DoS is the hardest decision:** best AUPRC 0.47, against 0.97 for attack vs benign.
+
+### 5.2 Laya (pilot runs; full runs in progress)
+
+Random split. "10%" means 10% of the training rows, one epoch. All timings are on an idle H100.
+
+| Model | T1 AUROC | T1 TPR @1% FPR | T1 TPR @0.1% FPR | T1 ECE | T3 AUPRC | T2 macro-F1 | Latency, 1 flow | Throughput |
+|---|---|---|---|---|---|---|---|---|
+| Laya base, zero-shot (3 questions) | 0.742 | 0.057 | 0.009 | 0.667 | 0.011 | 0.014 | 58 ms* | 33 flows/s* |
+| Laya, 3 questions, 10% data, 1 epoch | 0.987 | 0.600 | 0.139 | 0.010 | 0.073 | 0.263 | 21 ms | 79 flows/s |
+| **Laya, 1 question, 10% data, 1 epoch** | **0.988** | 0.564 | **0.250** | **0.007** | 0.068 | **0.271** | **14 ms** | **199 flows/s** |
+| XGBoost, for reference | 0.994 | 0.758 | 0.395 | 0.0015 | 0.442 | 0.570 | 3.4 ms (CPU) | 2.09M/s |
+
+\* The zero-shot run was measured on a GPU shared with other users, so its timing is not comparable.
+
+**What the pilots show**
+
+- **Zero-shot Laya cannot read numeric flows.** It labels almost everything "Exploits". Fine-tuning is essential.
+- **Fine-tuning works quickly.** One epoch on 10% of the data lifts T1 AUROC from 0.74 to 0.988.
+- **One question matches three** and is 2.5 times faster, so all further runs use one.
+- **Rare classes are the remaining gap.** After the short pilot, Laya has zero recall on Analysis, Backdoor, DoS, Generic, Shellcode and Worms, which explains the low T3 and T2 scores. The full runs use 10 times the data and 3 epochs.
+- **Latency.** 14 ms per flow on the H100 is better than the vendor's ~40 ms on a T4, but about 4 times slower than XGBoost for a single flow.
+
+### 5.3 In progress
+
+| Run | Data | Status |
+|---|---|---|
+| Laya, 1 question, random split, seed 0 | Full training set, 3 epochs | Running (job 42225) |
+| Laya, 1 question, time split, seed 0 | Full training set, 3 epochs | Running (job 42226) |
+
+---
+
+## 6. Repository layout
+
+```
+laya-ids-showcase/
+├── README.md                 this file
+├── requirements.txt          Python dependencies (torch installed separately)
+├── setup_env.sh              creates the conda env, installs Laya, caches the weights
+├── src/
+│   ├── explore.py            schema, hygiene, duplicates, leakage probe, quick XGBoost, token cost
+│   ├── prep.py               cleaning, deduplication, random/time splits, benign pool -> flows.parquet
+│   ├── baselines.py          5 classical models x 3 tasks x {with, without strong features} x seeds
+│   ├── summarise.py          mean ± std tables from the results JSONL files
+│   └── laya_ft.py            build (flows -> typed-question JSONL), train (Laya fine-tune), eval (metrics + latency)
+├── jobs/                     PBS job scripts (cluster with a `workq` CPU queue and a `gpu` queue)
+│   ├── explore.pbs
+│   ├── prep.pbs
+│   ├── baselines.pbs         qsub -v SPLIT=random|time
+│   ├── laya_build.pbs
+│   └── laya_gpu.pbs          generic GPU runner: qsub -v CMD="...",CMD2="...",CMD3="..."
+├── data/sample/              100-row samples of the dataset and 3 serialised Laya rows
+└── results/
+    ├── explore_report.json   exploration output (includes the XGBoost importance order)
+    ├── prep_report.json      cleaning counts, class-by-day table, split sizes
+    ├── features.json         the 67 features used
+    ├── baselines_random.jsonl, baselines_time.jsonl   one row per baseline run
+    ├── baselines.md          baseline write-up
+    └── laya/                 Laya evaluation JSONs (zero-shot and pilots)
+```
+
+---
+
+## 7. Reproducing the pipeline
+
+### 7.1 Environment
+
+```bash
+bash setup_env.sh
+```
+
+On a cluster whose compute nodes have no internet, run this on the login node. It caches the Laya weights, and jobs then set `HF_HUB_OFFLINE=1`.
+
+### 7.2 Data
+
+Register at the CIC dataset page, download `CICFlowMeter_out.csv`, `Data.csv`, `Label.csv` and `Readme.txt`, and put them in `data/`. To try the code without the full download, point the scripts at the samples, renamed to the expected file names.
+
+### 7.3 Run each step directly
+
+```bash
+python src/explore.py data
+python src/prep.py data prep results/explore_report.json
+python src/baselines.py prep random results/baselines_random.jsonl
+python src/baselines.py prep time results/baselines_time.jsonl
+python src/summarise.py results/baselines_*.jsonl
+
+python src/laya_ft.py build prep random laya_data/random_cat --questions category
+python src/laya_ft.py train laya_data/random_cat ckpt/rand_cat_s0 --epochs 3 --seed 0
+python src/laya_ft.py eval  laya_data/random_cat ckpt/rand_cat_s0
+python src/laya_ft.py eval  laya_data/random_cat base --max-len 768 --pool-n 20000   # zero-shot
+```
+
+### 7.4 On a PBS cluster
+
+Submit from the repository root, so that `$PBS_O_WORKDIR` resolves correctly:
+
+```bash
+qsub jobs/explore.pbs
+qsub jobs/prep.pbs
+qsub -v SPLIT=random -o logs/baselines_random.out -e logs/baselines_random.err jobs/baselines.pbs
+qsub -v SPLIT=time   -o logs/baselines_time.out   -e logs/baselines_time.err   jobs/baselines.pbs
+qsub -N laya-rand -o logs/rand.out -e logs/rand.err \
+     -v CMD="train laya_data/random_cat ckpt/rand_cat_s0 --epochs 3 --seed 0",CMD2="eval laya_data/random_cat ckpt/rand_cat_s0" \
+     jobs/laya_gpu.pbs
+```
+
+`laya_gpu.pbs` sets `CUDA_VISIBLE_DEVICES` to the least-utilised GPU with more than 30 GB free on its node. On a shared node, this avoids landing on a GPU another user is saturating.
+
+### 7.5 Compute used
+
+| Step | Resources requested | Measured |
+|---|---|---|
+| Exploration | 32 CPU cores, 64 GB | not recorded |
+| Prep | 32 cores, 128 GB | not recorded |
+| Baselines, one split (102 runs) | 32 cores, 128 GB | not recorded |
+| Laya, 1 question, 10% data, 1 epoch | 1x H100, 16 cores | 8.3 minutes |
+| Laya scoring, 1 question | 1x H100 | about 200 flows/s |
+
+---
+
+## 8. Roadmap
+
+- [x] Dataset exploration, cleaning and deduplication
+- [x] Random and time splits with a held-out benign pool
+- [x] Classical baselines on 3 tasks, 5 seeds, with and without the strong features
+- [x] Laya zero-shot and pilot fine-tunes; one question chosen over three
+- [ ] Full Laya fine-tunes, both splits *(running)*
+- [ ] More Laya seeds; input-length variants (top 10 / 20 / 40 features) for the latency-versus-quality curve
+- [ ] SecureBERT fine-tuned as a same-size encoder baseline
+- [ ] Robustness: swap category names against their definitions at test time; perturb timing features
+- [ ] Cross-dataset test on corrected CIC-IDS2017 (same CICFlowMeter feature family)
+- [ ] Two-tier cascade evaluation: escalation rate vs end-to-end TPR and throughput
+- [ ] Paper write-up
+
+---
+
+## 9. References
+
+- H. Mohammadian, A. H. Lashkari, A. Ghorbani. *Poisoning and Evasion: Deep Learning-Based NIDS under Adversarial Attacks.* PST 2024. (CIC-UNSW-NB15)
+- N. Moustafa, J. Slay. *UNSW-NB15: a comprehensive data set for network intrusion detection systems.* MilCIS 2015.
+- Laya: [github.com/NandhaKishorM/laya](https://github.com/NandhaKishorM/laya), [huggingface.co/convaiinnovations/laya](https://huggingface.co/convaiinnovations/laya). Apache-2.0.
+- B. Warner et al. *Smarter, Better, Faster, Longer: A Modern Bidirectional Encoder* (ModernBERT). 2024.
+- G. Engelen, V. Rimmer, W. Joosen. *Troubleshooting an Intrusion Detection Dataset: the CICIDS2017 Case Study.* IEEE SPW 2021.
+- D. Arp et al. *Dos and Don'ts of Machine Learning in Computer Security.* USENIX Security 2022.
+
+**Data use.** UNSW-NB15 and CIC-UNSW-NB15 are distributed for research. The 100-row samples are included for illustration only; cite the publishers above when using the data.

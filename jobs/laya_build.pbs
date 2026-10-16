@@ -1,0 +1,13 @@
+#!/bin/bash
+#PBS -N laya-build
+#PBS -q workq
+#PBS -l select=1:ncpus=8:mem=64gb
+#PBS -l walltime=02:00:00
+#PBS -o logs/laya_build.out
+#PBS -e logs/laya_build.err
+cd "$PBS_O_WORKDIR"
+source ~/miniconda3/etc/profile.d/conda.sh
+conda activate laya-ids
+export HF_HUB_OFFLINE=1
+python src/laya_ft.py build prep random laya_data/random
+python src/laya_ft.py build prep time laya_data/time

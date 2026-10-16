@@ -1,0 +1,18 @@
+#!/bin/bash
+#PBS -N laya
+#PBS -q gpu
+#PBS -l select=1:ncpus=16:ngpus=1:mem=96gb
+#PBS -l walltime=24:00:00
+# usage: qsub -v CMD="train laya_data/random ckpt/x --frac 0.1 --epochs 1" -o logs/x.out -e logs/x.err jobs/laya_gpu.pbs
+cd "$PBS_O_WORKDIR"
+source ~/miniconda3/etc/profile.d/conda.sh
+conda activate laya-ids
+export HF_HUB_OFFLINE=1 TOKENIZERS_PARALLELISM=false
+# use the least-utilised GPU that has more than 30 GB free
+export CUDA_VISIBLE_DEVICES=$(nvidia-smi --query-gpu=index,utilization.gpu,memory.free --format=csv,noheader,nounits | awk -F', ' '$3 > 30000' | sort -t, -k2,2n -k3,3nr | head -1 | cut -d, -f1)
+[ -n "$CUDA_VISIBLE_DEVICES" ] || { echo "no free GPU"; exit 1; }
+echo "host $(hostname) gpu $CUDA_VISIBLE_DEVICES"; nvidia-smi --query-gpu=index,name,memory.used,utilization.gpu --format=csv
+for c in "${CMD}" "${CMD2}" "${CMD3}"; do
+  [ -n "$c" ] || continue
+  echo ">>> $c"; python src/laya_ft.py $c || exit 1
+done

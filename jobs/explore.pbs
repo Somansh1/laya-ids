@@ -1,0 +1,11 @@
+#!/bin/bash
+#PBS -N explore
+#PBS -q workq
+#PBS -l select=1:ncpus=32:mem=64gb
+#PBS -l walltime=02:00:00
+#PBS -o logs/explore.out
+#PBS -e logs/explore.err
+cd "$PBS_O_WORKDIR"
+source ~/miniconda3/etc/profile.d/conda.sh
+conda activate laya-ids
+python src/explore.py data

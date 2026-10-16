@@ -1,0 +1,9 @@
+# torch is installed separately (CUDA 12.6 wheel), see setup_env.sh
+transformers>=4.48
+accelerate
+safetensors
+huggingface_hub
+xgboost>=3.0
+scikit-learn
+pandas
+pyarrow

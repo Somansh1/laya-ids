@@ -1,0 +1,12 @@
+#!/bin/bash
+#PBS -N prep
+#PBS -q workq
+#PBS -l select=1:ncpus=32:mem=128gb
+#PBS -l walltime=03:00:00
+#PBS -o logs/prep.out
+#PBS -e logs/prep.err
+cd "$PBS_O_WORKDIR"
+source ~/miniconda3/etc/profile.d/conda.sh
+conda activate laya-ids
+export HF_HUB_OFFLINE=1
+python src/prep.py data prep results/explore_report.json

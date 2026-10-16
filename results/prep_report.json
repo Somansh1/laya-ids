@@ -1,0 +1,259 @@
+{
+  "rows_raw": 3540241,
+  "n_features": 67,
+  "constant_dropped": [
+    "Bwd PSH Flags",
+    "Fwd URG Flags",
+    "Bwd URG Flags",
+    "URG Flag Count",
+    "CWR Flag Count",
+    "ECE Flag Count",
+    "Fwd Bytes/Bulk Avg",
+    "Fwd Packet/Bulk Avg",
+    "Fwd Bulk Rate Avg"
+  ],
+  "nan_rows": 0,
+  "conflicting_rows_dropped": 15897,
+  "dedup": {
+    "Benign": {
+      "before": 3444024,
+      "after": 1823246
+    },
+    "Exploits": {
+      "before": 30831,
+      "after": 30808
+    },
+    "Fuzzers": {
+      "before": 25964,
+      "after": 25737
+    },
+    "Reconnaissance": {
+      "before": 12050,
+      "after": 11975
+    },
+    "Generic": {
+      "before": 4389,
+      "after": 4325
+    },
+    "DoS": {
+      "before": 4310,
+      "after": 4299
+    },
+    "Shellcode": {
+      "before": 1699,
+      "after": 1613
+    },
+    "Backdoor": {
+      "before": 452,
+      "after": 452
+    },
+    "Analysis": {
+      "before": 385,
+      "after": 385
+    },
+    "Worms": {
+      "before": 240,
+      "after": 236
+    }
+  },
+  "ts_unparsed": 0,
+  "day_by_class": {
+    "Analysis": {
+      "2015-01-22": 54,
+      "2015-02-17": 52,
+      "2015-02-18": 279
+    },
+    "Backdoor": {
+      "2015-01-22": 64,
+      "2015-02-17": 98,
+      "2015-02-18": 290
+    },
+    "Benign": {
+      "2015-01-22": 929758,
+      "2015-02-17": 256587,
+      "2015-02-18": 636901
+    },
+    "DoS": {
+      "2015-01-22": 660,
+      "2015-02-17": 996,
+      "2015-02-18": 2643
+    },
+    "Exploits": {
+      "2015-01-22": 4522,
+      "2015-02-17": 7240,
+      "2015-02-18": 19046
+    },
+    "Fuzzers": {
+      "2015-01-22": 5082,
+      "2015-02-17": 5628,
+      "2015-02-18": 15027
+    },
+    "Generic": {
+      "2015-01-22": 650,
+      "2015-02-17": 1006,
+      "2015-02-18": 2669
+    },
+    "Reconnaissance": {
+      "2015-01-22": 1797,
+      "2015-02-17": 2759,
+      "2015-02-18": 7419
+    },
+    "Shellcode": {
+      "2015-01-22": 267,
+      "2015-02-17": 390,
+      "2015-02-18": 956
+    },
+    "Worms": {
+      "2015-01-22": 36,
+      "2015-02-17": 63,
+      "2015-02-18": 137
+    }
+  },
+  "days": [
+    "2015-01-22",
+    "2015-02-17",
+    "2015-02-18"
+  ],
+  "split_random": {
+    "Analysis": {
+      "benign_pool": 0,
+      "test": 77,
+      "train": 269,
+      "val": 39
+    },
+    "Backdoor": {
+      "benign_pool": 0,
+      "test": 91,
+      "train": 316,
+      "val": 45
+    },
+    "Benign": {
+      "benign_pool": 1503926,
+      "test": 63864,
+      "train": 223524,
+      "val": 31932
+    },
+    "DoS": {
+      "benign_pool": 0,
+      "test": 860,
+      "train": 3009,
+      "val": 430
+    },
+    "Exploits": {
+      "benign_pool": 0,
+      "test": 6162,
+      "train": 21565,
+      "val": 3081
+    },
+    "Fuzzers": {
+      "benign_pool": 0,
+      "test": 5148,
+      "train": 18015,
+      "val": 2574
+    },
+    "Generic": {
+      "benign_pool": 0,
+      "test": 865,
+      "train": 3027,
+      "val": 433
+    },
+    "Reconnaissance": {
+      "benign_pool": 0,
+      "test": 2395,
+      "train": 8382,
+      "val": 1198
+    },
+    "Shellcode": {
+      "benign_pool": 0,
+      "test": 323,
+      "train": 1129,
+      "val": 161
+    },
+    "Worms": {
+      "benign_pool": 0,
+      "test": 48,
+      "train": 165,
+      "val": 23
+    }
+  },
+  "split_time": {
+    "Analysis": {
+      "benign_pool": 0,
+      "test": 279,
+      "train": 94,
+      "val": 12
+    },
+    "Backdoor": {
+      "benign_pool": 0,
+      "test": 290,
+      "train": 148,
+      "val": 14
+    },
+    "Benign": {
+      "benign_pool": 1416474,
+      "test": 193864,
+      "train": 112908,
+      "val": 100000
+    },
+    "DoS": {
+      "benign_pool": 0,
+      "test": 2643,
+      "train": 1489,
+      "val": 167
+    },
+    "Exploits": {
+      "benign_pool": 0,
+      "test": 19046,
+      "train": 10618,
+      "val": 1144
+    },
+    "Fuzzers": {
+      "benign_pool": 0,
+      "test": 15027,
+      "train": 9595,
+      "val": 1115
+    },
+    "Generic": {
+      "benign_pool": 0,
+      "test": 2669,
+      "train": 1491,
+      "val": 165
+    },
+    "Reconnaissance": {
+      "benign_pool": 0,
+      "test": 7419,
+      "train": 4102,
+      "val": 454
+    },
+    "Shellcode": {
+      "benign_pool": 0,
+      "test": 956,
+      "train": 602,
+      "val": 55
+    },
+    "Worms": {
+      "benign_pool": 0,
+      "test": 137,
+      "train": 88,
+      "val": 11
+    }
+  },
+  "token_cost": {
+    "10": {
+      "mean": 88.409,
+      "p95": 94.0
+    },
+    "20": {
+      "mean": 170.1985,
+      "p95": 178.0
+    },
+    "40": {
+      "mean": 361.5395,
+      "p95": 386.0
+    },
+    "67": {
+      "mean": 600.3475,
+      "p95": 639.0
+    }
+  }
+}
