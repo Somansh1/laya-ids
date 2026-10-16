@@ -4,7 +4,7 @@ This project fine-tunes **Laya**, an open-source *decision model*, on network-fl
 
 A decision model reads text plus a typed question and returns calibrated probabilities over the answers in a single forward pass. It never generates text. The question this project asks: can that kind of model match tuned tree ensembles on flow-level attack detection, and what does it cost in speed?
 
-> **Status (16 Oct 2026):** dataset analysis, cleaning, splits and all classical baselines are done. Laya zero-shot and 10%-data pilot runs are done. Full Laya fine-tuning runs (both splits, 3 epochs) are in progress on an H100. Every number below is a real measurement from this repo's code; nothing is projected.
+> **Status (16 Oct 2026):** dataset analysis, cleaning, splits, all classical baselines, Laya zero-shot, the pilots and the first full Laya fine-tunes (both splits, seed 0) are done. Every number below is a real measurement from this repo's code; nothing is projected.
 
 ---
 
@@ -275,7 +275,7 @@ Values are means over 5 seeds where seeds apply; the standard deviation is shown
 4. **Shifting to a later day hurts calibration.** On the time split, XGBoost's ECE is about 17 times higher (0.0015 to 0.026), and a 0.1%-FPR threshold realises 0.13-0.16% on the pool.
 5. **DoS is the hardest decision:** best AUPRC 0.47, against 0.97 for attack vs benign.
 
-### 5.2 Laya (pilot runs; full runs in progress)
+### 5.2 Laya pilot runs
 
 Random split. "10%" means 10% of the training rows, one epoch. All timings are on an idle H100.
 
@@ -296,12 +296,46 @@ Random split. "10%" means 10% of the training rows, one epoch. All timings are o
 - **Rare classes are the remaining gap.** After the short pilot, Laya has zero recall on Analysis, Backdoor, DoS, Generic, Shellcode and Worms, which explains the low T3 and T2 scores. The full runs use 10 times the data and 3 epochs.
 - **Latency.** 14 ms per flow on the H100 is better than the vendor's ~40 ms on a T4, but about 4 times slower than XGBoost for a single flow.
 
-### 5.3 In progress
+### 5.3 Laya, full fine-tune (1 question, full training set, 3 epochs, seed 0)
 
-| Run | Data | Status |
-|---|---|---|
-| Laya, 1 question, random split, seed 0 | Full training set, 3 epochs | Running (job 42225) |
-| Laya, 1 question, time split, seed 0 | Full training set, 3 epochs | Running (job 42226) |
+Training took 3.6 h (random split, 279k flows) and 1.8 h (time split, 141k flows) on one H100. Results files: `results/laya/laya_1q_full_*_s0.json`. These are single-seed results; the baselines are 5-seed means.
+
+**T1: attack vs benign, Laya against the baselines**
+
+| Split | Model | AUROC | TPR @1% FPR | TPR @0.1% FPR | Test FPR (target 1%) | Pool FPR (target 0.1%) | ECE | p50 latency, 1 flow |
+|---|---|---|---|---|---|---|---|---|
+| random | XGBoost | **0.9940** | **0.758** | **0.395** | 0.009 | 0.0008 | **0.0015** | 3.4 ms (CPU) |
+| random | **Laya** | 0.9907 | 0.686 | 0.369 | 0.010 | 0.0008 | 0.0047 | 15.4 ms (H100) |
+| random | MLP | 0.9925 | 0.699 | 0.338 | 0.010 | 0.0009 | 0.0028 | 1.5 ms |
+| random | Random forest | 0.9932 | 0.710 | 0.303 | 0.009 | 0.0009 | 0.0054 | 41.6 ms |
+| time | XGBoost | **0.9887** | **0.836** | **0.419** | 0.026 | 0.0014 | **0.0262** | 3.7 ms |
+| time | **Laya** | 0.9866 | 0.774 | 0.380 | 0.026 | 0.0013 | 0.0333 | 21.8 ms |
+| time | MLP | 0.9856 | 0.769 | 0.350 | 0.026 | 0.0015 | 0.0282 | 1.3 ms |
+| time | Random forest | 0.9869 | 0.819 | 0.271 | 0.027 | 0.0010 | 0.0248 | 39.0 ms |
+
+**T3 and T2**
+
+| Split | Model | T3 AUPRC | T3 TPR @1% FPR | T2 macro-F1 | T2 accuracy |
+|---|---|---|---|---|---|
+| random | Best baseline | **0.474** (RF) | **0.553** (RF) | **0.575** (RF) | **0.925** (XGB) |
+| random | **Laya** | 0.209 | 0.303 | 0.405 | 0.910 |
+| time | Best baseline | **0.416** (RF) | **0.698** (XGB) | **0.541** (RF) | **0.905** (XGB) |
+| time | **Laya** | 0.155 | 0.630 | 0.359 | 0.893 |
+
+Laya's recall per class on the random split:
+
+| Class | Benign | Analysis | Backdoor | DoS | Exploits | Fuzzers | Generic | Recon | Shellcode | Worms |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Recall | 0.959 | 0.013 | 0.000 | 0.029 | 0.784 | 0.920 | 0.613 | 0.515 | 0.164 | 0.000 |
+
+**What the full runs show**
+
+1. **XGBoost stays best on every task and split.** This matches our expectation that numeric flow features favour tree ensembles.
+2. **At the strictest operating point, Laya is second.** At 0.1% FPR, Laya catches 36.9% (random split) and 38.0% (time split) of attacks. That beats the MLP, random forest, TF-IDF and logistic regression, and trails only XGBoost (39.5% and 41.9%).
+3. **Laya's calibration does not hold up better than the baselines' on a later day.** On the time split, its ECE is 0.033 against 0.026 for XGBoost. Every model's 1%-FPR threshold realises about 2.6% FPR on the 18 Feb test day, so the threshold drift comes from the data shift, not from Laya.
+4. **Laya misreads DoS as Exploits.** 545 of 860 DoS test flows are predicted as Exploits, giving DoS recall of 0.029. That drives the low T3 and T2 scores. The baselines confuse these two classes too, though less often.
+5. **Rare classes are still near zero:** Analysis, Backdoor, Worms and Shellcode. The training loss has no class weighting, and these classes are 0.1-0.6% of training flows.
+6. **Speed:** 15-22 ms per flow and about 198 flows/s batched on an H100, against 3.4 ms and 2.09M flows/s for XGBoost on CPU.
 
 ---
 
@@ -399,7 +433,8 @@ qsub -N laya-rand -o logs/rand.out -e logs/rand.err \
 - [x] Random and time splits with a held-out benign pool
 - [x] Classical baselines on 3 tasks, 5 seeds, with and without the strong features
 - [x] Laya zero-shot and pilot fine-tunes; one question chosen over three
-- [ ] Full Laya fine-tunes, both splits *(running)*
+- [x] Full Laya fine-tunes, both splits (seed 0)
+- [ ] Class-weighted or rebalanced Laya training for rare classes
 - [ ] More Laya seeds; input-length variants (top 10 / 20 / 40 features) for the latency-versus-quality curve
 - [ ] SecureBERT fine-tuned as a same-size encoder baseline
 - [ ] Robustness: swap category names against their definitions at test time; perturb timing features
