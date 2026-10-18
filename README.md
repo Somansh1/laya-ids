@@ -4,7 +4,7 @@ This project fine-tunes **Laya**, an open-source *decision model*, on network-fl
 
 A decision model reads text plus a typed question and returns calibrated probabilities over the answers in a single forward pass. It never generates text. The question this project asks: can that kind of model match tuned tree ensembles on flow-level attack detection, and what does it cost in speed?
 
-> **Status (16 Oct 2026):** dataset analysis, cleaning, splits, all classical baselines, Laya zero-shot, the pilots and the first full Laya fine-tunes (both splits, seed 0) are done. Every number below is a real measurement from this repo's code; nothing is projected.
+> **Status (18 Oct 2026):** dataset analysis, cleaning, splits, all classical baselines, Laya zero-shot and pilots, and 5-seed Laya fine-tunes (plain and oversampled, both splits) are done. The headline numbers are in Section 5.5. Every number below is a real measurement from this repo's code; nothing is projected.
 
 ---
 
@@ -331,7 +331,7 @@ Laya's recall per class on the random split:
 **What the full runs show**
 
 1. **XGBoost stays best on every task and split.** This matches our expectation that numeric flow features favour tree ensembles.
-2. **At the strictest operating point, Laya is second.** At 0.1% FPR, Laya catches 36.9% (random split) and 38.0% (time split) of attacks. That beats the MLP, random forest, TF-IDF and logistic regression, and trails only XGBoost (39.5% and 41.9%).
+2. **At the strictest operating point, seed 0 looked second-best.** At 0.1% FPR, this single seed caught 36.9% (random) and 38.0% (time) of attacks. Over 5 seeds (Section 5.5) the time-split figure falls to 34.2%, level with the MLP. Use Section 5.5 for any claim.
 3. **Laya's calibration does not hold up better than the baselines' on a later day.** On the time split, its ECE is 0.033 against 0.026 for XGBoost. Every model's 1%-FPR threshold realises about 2.6% FPR on the 18 Feb test day, so the threshold drift comes from the data shift, not from Laya.
 4. **Laya misreads DoS as Exploits.** 545 of 860 DoS test flows are predicted as Exploits, giving DoS recall of 0.029. That drives the low T3 and T2 scores. The baselines confuse these two classes too, though less often.
 5. **Rare classes are still near zero:** Analysis, Backdoor, Worms and Shellcode. The training loss has no class weighting, and these classes are 0.1-0.6% of training flows.
@@ -365,6 +365,44 @@ Per-class recall, random split:
 4. **Practical reading:** use the plain checkpoint for the block/allow decision (T1), and the oversampled one when the attack type matters (T2).
 
 ---
+
+### 5.5 Five-seed Laya results (final)
+
+Every Laya configuration below was trained with seeds 0-4 on the same splits, as were the baselines. The cells show the mean ± standard deviation over 5 seeds. Per-seed files are in `results/laya/seeds/`, and `src/laya_summary.py` regenerates the summary in `results/laya/seed_summary.txt`.
+
+**T1: attack vs benign**
+
+| Split | Model | AUROC | TPR @1% FPR | TPR @0.1% FPR | Pool FPR (target 0.1%) | ECE |
+|---|---|---|---|---|---|---|
+| random | XGBoost | **0.9940** | **0.758 ± 0.003** | **0.395 ± 0.008** | 0.0008 | **0.0015** |
+| random | Laya, plain | 0.9910 ± 0.0012 | 0.693 ± 0.023 | 0.356 ± 0.009 | 0.0007 | 0.0044 |
+| random | Laya, oversampled | 0.9914 ± 0.0010 | 0.676 ± 0.020 | 0.345 ± 0.023 | 0.0007 | 0.0067 |
+| random | MLP | 0.9925 | 0.699 ± 0.009 | 0.338 ± 0.024 | 0.0009 | 0.0028 |
+| random | Random forest | 0.9932 | 0.710 ± 0.003 | 0.303 ± 0.020 | 0.0009 | 0.0054 |
+| time | XGBoost | **0.9887** | **0.836 ± 0.004** | **0.419 ± 0.011** | 0.0014 | **0.0262** |
+| time | Laya, plain | 0.9823 ± 0.0026 | 0.740 ± 0.021 | 0.342 ± 0.027 | 0.0014 | 0.0375 |
+| time | Laya, oversampled | 0.9809 ± 0.0021 | 0.724 ± 0.027 | 0.313 ± 0.045 | 0.0015 | 0.0458 |
+| time | MLP | 0.9856 | 0.769 ± 0.016 | 0.350 ± 0.012 | 0.0015 | 0.0282 |
+| time | Random forest | 0.9869 | 0.819 ± 0.003 | 0.271 ± 0.002 | 0.0010 | 0.0248 |
+
+**T3 (DoS) and T2 (10-class)**
+
+| Split | Model | T3 AUPRC | T3 TPR @1% FPR | T2 macro-F1 | T2 accuracy |
+|---|---|---|---|---|---|
+| random | Best baseline | **0.474** (RF) | **0.553** (RF) | **0.575** (RF) | **0.925** (XGB) |
+| random | Laya, plain | 0.204 ± 0.028 | 0.286 ± 0.024 | 0.394 ± 0.016 | 0.910 ± 0.004 |
+| random | Laya, oversampled | 0.231 ± 0.038 | 0.333 ± 0.043 | 0.555 ± 0.033 | 0.912 ± 0.007 |
+| time | Best baseline | **0.416** (RF) | **0.698** (XGB) | **0.541** (RF) | **0.905** (XGB) |
+| time | Laya, plain | 0.115 ± 0.023 | 0.576 ± 0.041 | 0.317 ± 0.025 | 0.875 ± 0.010 |
+| time | Laya, oversampled | 0.176 ± 0.054 | 0.601 ± 0.053 | 0.476 ± 0.065 | 0.862 ± 0.012 |
+
+**Conclusions**
+
+1. **XGBoost is best on every task and split.** At 0.1% FPR it leads Laya by 4 points (random split) and 8 points (time split), well outside the seed spread.
+2. **Laya sits with the MLP, not clearly above it.** At 0.1% FPR on the random split, Laya (0.356 ± 0.009) edges the MLP (0.338 ± 0.024), but the two overlap. On the time split they are level (0.342 against 0.350). Laya beats random forest, TF-IDF and logistic regression at this operating point on both splits.
+3. **Oversampling reliably helps categorisation, and only categorisation.** It raises T2 macro-F1 by about 0.16 on both splits and lifts DoS detection a little. It costs some T1 detection and calibration, and roughly doubles seed-to-seed variance on the time split.
+4. **Calibration under a time shift is not better than the baselines'.** Laya's ECE on the time split is 0.038-0.046, against 0.025-0.028 for the tree models and the MLP.
+5. **Latency from these runs is not reliable.** Per-flow p50 ranged from about 10 to 40 ms between runs, because other users share the GPUs. A dedicated latency benchmark on an idle GPU is still to be done; the single-flow figures earlier in this README come from runs on idle GPUs.
 
 ## 6. Repository layout
 
@@ -462,7 +500,9 @@ qsub -N laya-rand -o logs/rand.out -e logs/rand.err \
 - [x] Laya zero-shot and pilot fine-tunes; one question chosen over three
 - [x] Full Laya fine-tunes, both splits (seed 0)
 - [x] Rare-class oversampling for Laya (fixes T2, costs low-FPR T1)
-- [ ] More Laya seeds; input-length variants (top 10 / 20 / 40 features) for the latency-versus-quality curve
+- [x] 5 seeds for every Laya configuration
+- [ ] Input-length variants (top 10 / 20 / 40 features) for the latency-versus-quality curve
+- [ ] Latency benchmark on an idle GPU
 - [ ] SecureBERT fine-tuned as a same-size encoder baseline
 - [ ] Robustness: swap category names against their definitions at test time; perturb timing features
 - [ ] Cross-dataset test on corrected CIC-IDS2017 (same CICFlowMeter feature family)
