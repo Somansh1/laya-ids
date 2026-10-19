@@ -63,6 +63,23 @@ def build(a):
     (out / "meta.json").write_text(json.dumps({"split": a.split, "features": cols, "questions": qs}))
 
 
+def build_srbh(a):
+    import pandas as pd
+    out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
+    df = pd.read_parquet(Path(a.prep) / "requests.parquet")
+    q = {"attack": {"type": "noul", "instructions": "Is this HTTP request an attack on the web server?"}}
+    for part in ("train", "val", "test", "benign_pool"):
+        d = df[df[f"split_{a.split}"] == part]
+        if not len(d):
+            continue
+        if part == "benign_pool":
+            d = d.sample(min(len(d), 100_000), random_state=0)
+        with open(out / f"{part}.jsonl", "w") as f:
+            for t, y in zip(d["text"], d["y"]):
+                f.write(json.dumps({"state": t, "questions": q, "expected": {"attack": bool(y)}, "y": int(y)}) + "\n")
+        print(part, len(d), flush=True)
+
+
 # ------------------------------------------------------------------ train
 def train(a):
     from laya.train import TrainConfig, finetune
@@ -155,19 +172,22 @@ def evaluate(a):
         T[p] = len(rows) / (time.time() - t0)
         Y[p] = np.array([r["y"] for r in rows])
         print(p, len(rows), f"{T[p]:.0f} flows/s (3 questions each)", flush=True)
+    has_cat = "category" in P["test"]
     for dq in P.values():
         if "attack" not in dq:
             dq["attack"] = np.stack([dq["category"][:, 0], 1 - dq["category"][:, 0]], 1)
-        if "dos" not in dq:
+        if "dos" not in dq and "category" in dq:
             dq["dos"] = np.stack([1 - dq["category"][:, 3], dq["category"][:, 3]], 1)
     res = {"ckpt": a.ckpt, "max_len": max_len, "throughput_flows_per_s": T["test"]}
     pool = P.get("benign_pool")
     res["t1"] = binary_metrics(P["val"]["attack"][:, 1], (Y["val"] > 0).astype(int), P["test"]["attack"][:, 1],
                                (Y["test"] > 0).astype(int), pool["attack"][:, 1] if pool else None)
-    res["t3"] = binary_metrics(P["val"]["dos"][:, 1], (Y["val"] == 3).astype(int), P["test"]["dos"][:, 1],
+    if has_cat:
+      res["t3"] = binary_metrics(P["val"]["dos"][:, 1], (Y["val"] == 3).astype(int), P["test"]["dos"][:, 1],
                                (Y["test"] == 3).astype(int), pool["dos"][:, 1] if pool else None)
-    pred = P["test"]["category"].argmax(1)
-    res["t2"] = {"macro_f1": float(f1_score(Y["test"], pred, average="macro")), "acc": float(accuracy_score(Y["test"], pred)),
+    if has_cat:
+      pred = P["test"]["category"].argmax(1)
+      res["t2"] = {"macro_f1": float(f1_score(Y["test"], pred, average="macro")), "acc": float(accuracy_score(Y["test"], pred)),
                  "recall_per_class": recall_score(Y["test"], pred, average=None, labels=range(10), zero_division=0).tolist(),
                  "confusion": confusion_matrix(Y["test"], pred, labels=range(10)).tolist()}
     # single-flow latency: one state, all three questions, batch of 3 items
@@ -184,7 +204,7 @@ def evaluate(a):
     Path(out).write_text(json.dumps(res, indent=2))
     np.savez_compressed(Path(out).with_suffix(".npz"), **{f"{p}_{q}": v for p, dq in P.items() for q, v in dq.items()},
                         **{f"{p}_y": y for p, y in Y.items()})
-    print(json.dumps({k: v for k, v in res.items() if k != "t2"}, indent=1), "\nt2", res["t2"]["macro_f1"], res["t2"]["acc"])
+    print(json.dumps({k: v for k, v in res.items() if k != "t2"}, indent=1), "t2", res.get("t2", {}).get("macro_f1"))
 
 
 def bench(a):
@@ -263,7 +283,8 @@ if __name__ == "__main__":
     e = sub.add_parser("eval"); e.add_argument("data"); e.add_argument("ckpt")
     e.add_argument("--pool-n", type=int, default=0); e.add_argument("--max-len", type=int, default=0)
     e.add_argument("--out", default="")
+    bs_ = sub.add_parser("build_srbh"); bs_.add_argument("prep"); bs_.add_argument("split"); bs_.add_argument("out")
     bn = sub.add_parser("bench"); bn.add_argument("out"); bn.add_argument("--prep", default="prep")
     bn.add_argument("--ckpts", nargs="+", required=True, help="name:ckpt_dir:data_dir")
     a = ap.parse_args()
-    {"build": build, "train": train, "eval": evaluate, "bench": bench}[a.cmd](a)
+    {"build": build, "build_srbh": build_srbh, "train": train, "eval": evaluate, "bench": bench}[a.cmd](a)

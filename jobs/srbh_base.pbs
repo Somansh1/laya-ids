@@ -1,0 +1,10 @@
+#!/bin/bash
+#PBS -N srbh-base
+#PBS -q workq
+#PBS -l select=1:ncpus=32:mem=128gb
+#PBS -l walltime=24:00:00
+cd "$PBS_O_WORKDIR"
+source ~/miniconda3/etc/profile.d/conda.sh
+conda activate laya-ids
+mkdir -p results
+python src/srbh_baselines.py prep_srbh "$SPLIT" "results/srbh_baselines_${SPLIT}.jsonl"

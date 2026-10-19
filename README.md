@@ -4,7 +4,9 @@ This project fine-tunes **Laya**, an open-source *decision model*, on network-fl
 
 A decision model reads text plus a typed question and returns calibrated probabilities over the answers in a single forward pass. It never generates text. The question this project asks: can that kind of model match tuned tree ensembles on flow-level attack detection, and what does it cost in speed?
 
-> **Status (18 Oct 2026):** dataset analysis, cleaning, splits, all classical baselines, Laya zero-shot and pilots, and 5-seed Laya fine-tunes (plain and oversampled, both splits) are done. The headline numbers are in Section 5.5. Every number below is a real measurement from this repo's code; nothing is projected.
+> **Status (19 Oct 2026):** SR-BH 2020 (raw HTTP) added: Laya generalises across days better than text baselines (Section 5b).
+>
+> Earlier: dataset analysis, cleaning, splits, all classical baselines, Laya zero-shot and pilots, and 5-seed Laya fine-tunes (plain and oversampled, both splits) are done. The headline numbers are in Section 5.5. Every number below is a real measurement from this repo's code; nothing is projected.
 
 ---
 
@@ -440,6 +442,54 @@ Every Laya configuration below was trained with seeds 0-4 on the same splits, as
 4. **XGBoost is about 100 times faster per flow and 10,000 times faster in batches.** That is 0.13 ms against about 14 ms, and 5.3M against about 400 flows/s. The earlier "3.4 ms" XGBoost figure was scikit-learn wrapper overhead.
 5. **Engineering would narrow the gap without closing it:** batched tokenisation, caching the question head, ONNX or TensorRT export, CUDA graphs. Laya's repo ships ONNX export and a TileLang fast path that we have not used. Even a 10x improvement would leave Laya about 10 times slower than XGBoost per flow.
 
+## 5b. Second dataset: raw HTTP requests (SR-BH 2020)
+
+Laya reads text, and CIC-UNSW-NB15 gives it only numbers. To test it on text, we added **SR-BH 2020** ([Harvard Dataverse, doi:10.7910/DVN/OGOIXX](https://doi.org/10.7910/DVN/OGOIXX), CC0).
+
+The dataset holds 907,814 HTTP requests to a WordPress honeypot over 12 days in July 2020. They were tagged by ModSecurity CRS 3.3 and then manually reviewed. Each request carries 13 CAPEC attack labels. After cleaning, SQL injection makes up 66% of the attacks.
+
+**Model input.** The request only: method, URL, protocol, request headers and body. A sample is in `data/sample/srbh_laya_train_sample.jsonl`. We exclude IPs, ports, timestamps and response fields: a WAF would not have them, or they leak the outcome. Requests average 248 Laya tokens, and only 0.16% exceed the 512-token limit.
+
+**Task.** T1 only, attack vs normal, asked as one `noul` question: *"Is this HTTP request an attack on the web server?"*
+
+**Preparation** (`src/srbh_prep.py`)
+
+| Step | Normal | Attack |
+|---|---|---|
+| Raw rows | 525,195 | 382,619 |
+| After removing 2,322 conflicting rows and exact duplicates of the request text | 171,349 | 371,358 |
+
+**Splits**
+
+| Split | Train | Validation | Test | Benign pool |
+|---|---|---|---|---|
+| Random (stratified 70/10/20) | 379,894 | 54,271 | 108,542 | none |
+| Time: train on 17-18 Jul, test on 19 Jul | 427,869 | 47,542 | 46,007 | 21,287 normal requests from 20 Jul onwards |
+
+All attacks fall on 17-19 Jul; the later days contain only normal traffic. That is why the time split tests on 19 Jul and uses the later days as an unseen benign pool.
+
+**Results** (Laya: 1 seed so far, seeds 1-2 running; char-XGBoost: 3 seeds)
+
+| Split | Model | AUROC | TPR @1% FPR | TPR @0.1% FPR | Test FPR (target 0.1%) | Pool FPR (target 0.1%) | ECE | p50 latency, 1 request |
+|---|---|---|---|---|---|---|---|---|
+| random | TF-IDF char 2-5 + XGBoost | **0.9999** | **0.9988** | **0.992** | 0.0006 | | 0.0028 | 1.4 ms (CPU) |
+| random | **Laya** | 0.9998 | 0.9981 | 0.956 | 0.0008 | | **0.0023** | 13.1 ms (GPU) |
+| random | TF-IDF char + linear SVM | 0.9994 | 0.9962 | 0.866 | 0.0011 | | n/a | 1.0 ms |
+| random | TF-IDF word + LR | 0.9957 | 0.9582 | 0.708 | 0.0011 | | 0.0047 | 0.6 ms |
+| random | TF-IDF char + LR | 0.9932 | 0.9094 | 0.460 | 0.0011 | | 0.0140 | 1.0 ms |
+| time | **Laya** | **0.913** | **0.879** | **0.850** | 0.142 | 0.0 | **0.141** | 13.3 ms (GPU) |
+| time | TF-IDF char 2-5 + XGBoost | 0.842 ± 0.004 | 0.833 | 0.658 | 0.207 | 0.0 | 0.183 | 1.7 ms |
+| time | TF-IDF char + linear SVM | 0.812 | 0.621 | 0.467 | 0.0013 | 0.0 | n/a | 1.6 ms |
+| time | TF-IDF word + LR | 0.811 | 0.544 | 0.384 | 0.0008 | 0.0 | 0.255 | 0.6 ms |
+| time | TF-IDF char + LR | 0.801 | 0.509 | 0.369 | 0.0000 | 0.0 | 0.239 | 1.3 ms |
+
+**What it shows**
+
+1. **On a random split the task is nearly solved.** Character n-grams with XGBoost reach AUROC 0.9999 and catch 99.2% of attacks at 0.1% FPR. Laya is second (95.6%), ahead of every linear text model. The labels came from ModSecurity's pattern rules, which character n-grams learn well.
+2. **Testing on a later day is where Laya stands out.** Trained on 17-18 Jul and tested on 19 Jul, Laya's AUROC is 0.913, against 0.842 for the best baseline. That is 7 points higher, from a single seed; seeds 1-2 are running to confirm it. Its calibration error is also lower (0.141 against 0.183).
+3. **Many of the 19-Jul "false positives" look like mislabelled attacks.** Validation-chosen thresholds flag 14-21% of 19-Jul *normal* requests for both Laya and XGBoost. Of the 2,485 normal requests Laya scores above 0.9, the ones we read include OWASP ZAP probes (`URL='http://...owasp.org'`), null-byte paths (`/%00/`), `TRACE` requests, and backup-file scanning (`.../Copy%20of...`). These are scanner traffic labelled *Normal*, consistent with a 2025 report of 48,522 mislabelled malicious requests in SR-BH. The test FPR on 19 Jul therefore overstates true false alarms. On the later-day benign pool, every model's FPR is 0.
+4. **Speed is unchanged.** Laya needs about 13 ms per request on an H100, against 0.6-1.7 ms on CPU for the text baselines.
+
 ## 6. Repository layout
 
 ```
@@ -539,6 +589,8 @@ qsub -N laya-rand -o logs/rand.out -e logs/rand.err \
 - [x] 5 seeds for every Laya configuration
 - [x] Input-length variants (top 10 / 20 / 40 features), seed 0
 - [x] Latency benchmark on an idle GPU, with XGBoost's native predictor
+- [x] Second dataset with raw HTTP text (SR-BH 2020): baselines and Laya seed 0
+- [ ] SR-BH Laya seeds 1-2 *(running)*; relabel or remove the scanner requests marked Normal
 - [ ] Faster Laya inference (batched tokenisation, ONNX export) to measure the engineering ceiling
 - [ ] SecureBERT fine-tuned as a same-size encoder baseline
 - [ ] Robustness: swap category names against their definitions at test time; perturb timing features
