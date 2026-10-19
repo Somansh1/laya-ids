@@ -187,6 +187,66 @@ def evaluate(a):
     print(json.dumps({k: v for k, v in res.items() if k != "t2"}, indent=1), "\nt2", res["t2"]["macro_f1"], res["t2"]["acc"])
 
 
+def bench(a):
+    """Latency/throughput on one GPU (and CPU for batch 1) for Laya checkpoints, plus XGBoost on CPU."""
+    import torch, subprocess
+    import pandas as pd
+    import xgboost as xgb
+    from laya.train import load_checkpoint, read_jsonl
+    res = {"gpu_state_before": subprocess.run(["nvidia-smi", "--query-gpu=index,utilization.gpu,memory.used",
+                                              "--format=csv,noheader"], capture_output=True, text=True).stdout}
+    for spec in a.ckpts:
+        name, ckpt, data = spec.split(":")
+        rows = read_jsonl(str(Path(data) / "test.jsonl"))[:4000]
+        model, tok, cfg = load_checkpoint(ckpt)
+        ml, hml = cfg.get("max_len", 512), cfg.get("head_max_len", 192)
+        r = {}
+        for dev_name in ("cuda", "cpu"):
+            dev = torch.device(dev_name)
+            model.to(dev).eval()
+            n1 = 500 if dev_name == "cuda" else 50
+            for x in rows[:10]:
+                score(model, tok, cfg, [x], dev, ml, hml)
+            lat = []
+            for x in rows[:n1]:
+                if dev_name == "cuda": torch.cuda.synchronize()
+                t0 = time.perf_counter(); score(model, tok, cfg, [x], dev, ml, hml)
+                if dev_name == "cuda": torch.cuda.synchronize()
+                lat.append(time.perf_counter() - t0)
+            r[f"{dev_name}_bs1_p50_ms"] = 1000 * float(np.median(lat))
+            r[f"{dev_name}_bs1_p95_ms"] = 1000 * float(np.percentile(lat, 95))
+            if dev_name == "cuda":
+                for bs in (8, 32, 128, 256):
+                    t0 = time.perf_counter(); score(model, tok, cfg, rows, dev, ml, hml, bs=bs)
+                    torch.cuda.synchronize()
+                    r[f"cuda_bs{bs}_flows_per_s"] = len(rows) / (time.perf_counter() - t0)
+        r["mean_tokens"] = float(np.mean([len(tok(x["state"])["input_ids"]) for x in rows[:1000]]))
+        res[name] = r
+        print(name, r, flush=True)
+        del model; torch.cuda.empty_cache()
+    # XGBoost on CPU: native booster, single row and batch
+    df = pd.read_parquet(Path(a.prep) / "flows.parquet")
+    feats = json.loads((Path(a.prep) / "features.json").read_text())
+    tr, va, te = (df[df.split_random == s] for s in ("train", "val", "test"))
+    m = xgb.XGBClassifier(n_estimators=600, max_depth=8, learning_rate=0.1, subsample=0.8, colsample_bytree=0.8,
+                          tree_method="hist", n_jobs=16, early_stopping_rounds=30)
+    m.fit(tr[feats], (tr.y > 0).astype(int), eval_set=[(va[feats], (va.y > 0).astype(int))], verbose=False)
+    b, X = m.get_booster(), te[feats].to_numpy(np.float32)
+    for nthread in (1, 16):
+        b.set_param({"nthread": nthread})
+        for i in range(20): b.inplace_predict(X[i:i + 1])
+        lat = []
+        for i in range(2000):
+            t0 = time.perf_counter(); b.inplace_predict(X[i:i + 1]); lat.append(time.perf_counter() - t0)
+        t0 = time.perf_counter(); b.inplace_predict(X); thr = len(X) / (time.perf_counter() - t0)
+        res[f"xgb_cpu_{nthread}thr"] = {"bs1_p50_ms": 1000 * float(np.median(lat)), "bs1_p95_ms": 1000 * float(np.percentile(lat, 95)),
+                                        "batch_flows_per_s": thr, "trees": int(b.num_boosted_rounds())}
+        print("xgb", nthread, res[f"xgb_cpu_{nthread}thr"], flush=True)
+    res["gpu_state_after"] = subprocess.run(["nvidia-smi", "--query-gpu=index,utilization.gpu,memory.used",
+                                             "--format=csv,noheader"], capture_output=True, text=True).stdout
+    Path(a.out).write_text(json.dumps(res, indent=2))
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -203,5 +263,7 @@ if __name__ == "__main__":
     e = sub.add_parser("eval"); e.add_argument("data"); e.add_argument("ckpt")
     e.add_argument("--pool-n", type=int, default=0); e.add_argument("--max-len", type=int, default=0)
     e.add_argument("--out", default="")
+    bn = sub.add_parser("bench"); bn.add_argument("out"); bn.add_argument("--prep", default="prep")
+    bn.add_argument("--ckpts", nargs="+", required=True, help="name:ckpt_dir:data_dir")
     a = ap.parse_args()
-    {"build": build, "train": train, "eval": evaluate}[a.cmd](a)
+    {"build": build, "train": train, "eval": evaluate, "bench": bench}[a.cmd](a)

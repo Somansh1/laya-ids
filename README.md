@@ -184,7 +184,7 @@ Laya's default input limit is 512 tokens, so we train with `max_len=768`. Latenc
 
 ```mermaid
 flowchart LR
-    IN[Flows] --> T1["Tier 1: XGBoost<br/>~3 ms per flow, ~2M flows/s batched"]
+    IN[Flows] --> T1["Tier 1: XGBoost<br/>~0.13 ms per flow, ~5M flows/s batched (CPU)"]
     T1 -->|confident benign| ALLOW[Allow]
     T1 -->|confident attack| BLOCK[Block]
     T1 -->|uncertain band only| T2["Tier 2: fine-tuned Laya<br/>~14 ms per flow on H100"]
@@ -192,7 +192,7 @@ flowchart LR
     CAL --> ACT["Allow / block / escalate"]
 ```
 
-Laya is about 4 times slower than XGBoost for a single flow, and far slower in batches, so it cannot score every flow in a flood. In the cascade it sees only the flows that the cheap tier cannot settle. The width of the uncertainty band sets the trade-off between throughput and quality.
+Laya is about 100 times slower than XGBoost for a single flow (about 14 ms on a GPU against 0.13 ms on a CPU), and roughly 10,000 times slower in batches (Section 5.6), so it cannot score every flow in a flood. In the cascade it sees only the flows that the cheap tier cannot settle. The width of the uncertainty band sets the trade-off between throughput and quality.
 
 ---
 
@@ -275,6 +275,8 @@ Values are means over 5 seeds where seeds apply; the standard deviation is shown
 4. **Shifting to a later day hurts calibration.** On the time split, XGBoost's ECE is about 17 times higher (0.0015 to 0.026), and a 0.1%-FPR threshold realises 0.13-0.16% on the pool.
 5. **DoS is the hardest decision:** best AUPRC 0.47, against 0.97 for attack vs benign.
 
+Latency columns in 5.1-5.3 for XGBoost (3.4 ms, 2.09M/s) were measured through the scikit-learn `predict_proba` wrapper and are dominated by its overhead. The native-predictor figures in Section 5.6 supersede them.
+
 ### 5.2 Laya pilot runs
 
 Random split. "10%" means 10% of the training rows, one epoch. All timings are on an idle H100.
@@ -294,7 +296,7 @@ Random split. "10%" means 10% of the training rows, one epoch. All timings are o
 - **Fine-tuning works quickly.** One epoch on 10% of the data lifts T1 AUROC from 0.74 to 0.988.
 - **One question matches three** and is 2.5 times faster, so all further runs use one.
 - **Rare classes are the remaining gap.** After the short pilot, Laya has zero recall on Analysis, Backdoor, DoS, Generic, Shellcode and Worms, which explains the low T3 and T2 scores. The full runs use 10 times the data and 3 epochs.
-- **Latency.** 14 ms per flow on the H100 is better than the vendor's ~40 ms on a T4, but about 4 times slower than XGBoost for a single flow.
+- **Latency.** 14 ms per flow on the H100 is better than the vendor's ~40 ms on a T4. Against XGBoost's native predictor it is about 100 times slower (Section 5.6).
 
 ### 5.3 Laya, full fine-tune (1 question, full training set, 3 epochs, seed 0)
 
@@ -335,7 +337,7 @@ Laya's recall per class on the random split:
 3. **Laya's calibration does not hold up better than the baselines' on a later day.** On the time split, its ECE is 0.033 against 0.026 for XGBoost. Every model's 1%-FPR threshold realises about 2.6% FPR on the 18 Feb test day, so the threshold drift comes from the data shift, not from Laya.
 4. **Laya misreads DoS as Exploits.** 545 of 860 DoS test flows are predicted as Exploits, giving DoS recall of 0.029. That drives the low T3 and T2 scores. The baselines confuse these two classes too, though less often.
 5. **Rare classes are still near zero:** Analysis, Backdoor, Worms and Shellcode. The training loss has no class weighting, and these classes are 0.1-0.6% of training flows.
-6. **Speed:** 15-22 ms per flow and about 198 flows/s batched on an H100, against 3.4 ms and 2.09M flows/s for XGBoost on CPU.
+6. **Speed:** 15-22 ms per flow and about 198 flows/s batched on an H100. XGBoost takes 0.13-0.17 ms per flow on a CPU with its native predictor; Section 5.6 has the clean benchmark.
 
 ### 5.4 Laya with rare-class oversampling
 
@@ -403,6 +405,40 @@ Every Laya configuration below was trained with seeds 0-4 on the same splits, as
 3. **Oversampling reliably helps categorisation, and only categorisation.** It raises T2 macro-F1 by about 0.16 on both splits and lifts DoS detection a little. It costs some T1 detection and calibration, and roughly doubles seed-to-seed variance on the time split.
 4. **Calibration under a time shift is not better than the baselines'.** Laya's ECE on the time split is 0.038-0.046, against 0.025-0.028 for the tree models and the MLP.
 5. **Latency from these runs is not reliable.** Per-flow p50 ranged from about 10 to 40 ms between runs, because other users share the GPUs. A dedicated latency benchmark on an idle GPU is still to be done; the single-flow figures earlier in this README come from runs on idle GPUs.
+
+### 5.6 Input length and a clean latency benchmark
+
+**Shorter inputs.** These runs retrain Laya, plain variant on the random split, on only the top-k features by XGBoost importance. Each is a single seed (seed 0). The full-feature row is the 5-seed mean. Result files: `results/laya/laya_1q_top*_random_s0.json`.
+
+| Input | Mean tokens | T1 AUROC | T1 TPR @1% FPR | T1 TPR @0.1% FPR | T1 ECE | T2 macro-F1 | Training time (3 epochs, H100) |
+|---|---|---|---|---|---|---|---|
+| All 67 features (5 seeds) | 603 | 0.9910 | 0.693 ± 0.023 | 0.356 ± 0.009 | 0.0044 | 0.394 | 3.6 h |
+| Top 40 | 363 | 0.9920 | 0.685 | 0.342 | 0.0044 | 0.401 | 3.7 h* |
+| **Top 20** | 171 | **0.9924** | 0.689 | 0.341 | **0.0030** | 0.382 | 1.5 h |
+| Top 10 | 89 | 0.9902 | 0.677 | 0.316 | 0.0040 | 0.354 | 1.2 h |
+
+\* The top-40 run likely shared its GPU with another user's job, so its training time is not comparable.
+
+**Latency benchmark.** `laya_ft.py bench`, output in `results/laya/bench.json`. Each Laya call covers the full path: tokenisation, building the question, the forward pass, and temperature plus softmax. GPU runs used one H100 that was idle at the start, confirmed by `nvidia-smi` before and after. XGBoost is the same T1 model (189 trees) called through the native `inplace_predict`.
+
+| Model | Single flow p50, GPU | Single flow p95, GPU | Single flow p50, CPU | Best batched throughput |
+|---|---|---|---|---|
+| Laya, all 67 features | 16.1 ms | 22.1 ms | 394 ms | 199 flows/s (GPU) |
+| Laya, top 40 | 33.8 ms† | 38.6 ms† | 247 ms | 256 flows/s (GPU) |
+| Laya, top 20 | 13.7 ms | 14.6 ms | 179 ms | 257 flows/s (GPU) |
+| Laya, top 10 | 13.7 ms | 30.2 ms | 144 ms | 410 flows/s (GPU) |
+| **XGBoost, 1 CPU thread** | | | **0.17 ms** | 0.43M flows/s |
+| **XGBoost, 16 CPU threads** | | | **0.13 ms** | **5.27M flows/s** |
+
+† Out of line with the other rows and with the top-40 model's 15 ms in its own evaluation run. This is probably interference; re-measure before citing.
+
+**What it shows**
+
+1. **20 features are enough.** Top-20 Laya matches the full-input model within the full model's seed spread, except at 0.1% FPR (0.341 against 0.356 ± 0.009). It is the best-calibrated variant, and it trains in under half the time. Top 10 is noticeably worse at 0.1% FPR (0.316).
+2. **On a GPU, single-flow latency does not shrink with input length.** It stays around 13-16 ms from 89 to 603 tokens. At batch size 1 the cost is fixed per-call overhead: Python preprocessing, building the question head, and launching kernels. Shorter inputs help only on the CPU (394 ms down to 144 ms) and in batched throughput (199 up to 410 flows/s).
+3. **Throughput is capped by preprocessing, not by the GPU.** Throughput barely rises with batch size and tops out at a few hundred flows a second. Tokenisation and item construction are pure Python, one flow at a time.
+4. **XGBoost is about 100 times faster per flow and 10,000 times faster in batches.** That is 0.13 ms against about 14 ms, and 5.3M against about 400 flows/s. The earlier "3.4 ms" XGBoost figure was scikit-learn wrapper overhead.
+5. **Engineering would narrow the gap without closing it:** batched tokenisation, caching the question head, ONNX or TensorRT export, CUDA graphs. Laya's repo ships ONNX export and a TileLang fast path that we have not used. Even a 10x improvement would leave Laya about 10 times slower than XGBoost per flow.
 
 ## 6. Repository layout
 
@@ -501,8 +537,9 @@ qsub -N laya-rand -o logs/rand.out -e logs/rand.err \
 - [x] Full Laya fine-tunes, both splits (seed 0)
 - [x] Rare-class oversampling for Laya (fixes T2, costs low-FPR T1)
 - [x] 5 seeds for every Laya configuration
-- [ ] Input-length variants (top 10 / 20 / 40 features) for the latency-versus-quality curve
-- [ ] Latency benchmark on an idle GPU
+- [x] Input-length variants (top 10 / 20 / 40 features), seed 0
+- [x] Latency benchmark on an idle GPU, with XGBoost's native predictor
+- [ ] Faster Laya inference (batched tokenisation, ONNX export) to measure the engineering ceiling
 - [ ] SecureBERT fine-tuned as a same-size encoder baseline
 - [ ] Robustness: swap category names against their definitions at test time; perturb timing features
 - [ ] Cross-dataset test on corrected CIC-IDS2017 (same CICFlowMeter feature family)

@@ -12,7 +12,7 @@ export HF_HUB_OFFLINE=1 TOKENIZERS_PARALLELISM=false
 export CUDA_VISIBLE_DEVICES=$(nvidia-smi --query-gpu=index,utilization.gpu,memory.free --format=csv,noheader,nounits | awk -F', ' '$3 > 30000' | sort -t, -k2,2n -k3,3nr | head -1 | cut -d, -f1)
 [ -n "$CUDA_VISIBLE_DEVICES" ] || { echo "no free GPU"; exit 1; }
 echo "host $(hostname) gpu $CUDA_VISIBLE_DEVICES"; nvidia-smi --query-gpu=index,name,memory.used,utilization.gpu --format=csv
-for c in "${CMD}" "${CMD2}" "${CMD3}"; do
+for c in "${CMD}" "${CMD2}" "${CMD3}" "${CMD4}" "${CMD5}" "${CMD6}"; do
   [ -n "$c" ] || continue
   echo ">>> $c"; python src/laya_ft.py $c || exit 1
 done
