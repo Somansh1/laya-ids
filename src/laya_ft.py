@@ -104,7 +104,7 @@ def train(a):
         src = Path(a.out + "_subset.jsonl")
         src.write_text("\n".join(lines) + "\n")
     cfg = TrainConfig(epochs=a.epochs, micro_batch=a.micro_batch, grad_accum=a.grad_accum, seed=a.seed,
-                      max_len=a.max_len, loss=a.loss, shuffle_options=("choice",), log_every=200)
+                      max_len=a.max_len, loss=a.loss, amp=False if a.no_amp else None, shuffle_options=("choice",), log_every=200)
     t0 = time.time()
     summary = finetune(str(src), base_dir(), a.out, cfg, device="cuda")
     summary["wall_s"] = time.time() - t0
@@ -114,7 +114,7 @@ def train(a):
 
 # ------------------------------------------------------------------ eval
 def score(model, tok, cfg, rows, device, max_len, head_max_len, bs=256):
-    """Calibrated probabilities per question: dict qid -> (n, k) array."""
+    """Temperature-scaled logits per question: dict qid -> (n, k) array (softmax gives calibrated probabilities)."""
     import torch
     from laya.train import items_from_rows, encode_item, _forward
     from laya.common import collate_items
@@ -130,17 +130,24 @@ def score(model, tok, cfg, rows, device, max_len, head_max_len, bs=256):
             logits = _forward(model, batch, device, amp=False, detach_encoder=False)
         logits = logits.float().cpu().numpy()
         for i, it in enumerate(items):
-            z = logits[i, : it["k"]] / temps[it["qtype"]]
-            p = np.exp(z - z.max()); p /= p.sum()
-            out[qids[i % len(qids)]].append(p)
+            # keep logits, not probabilities: near-certain softmax outputs round to exactly 1.0 and tie at the threshold
+            out[qids[i % len(qids)]].append(logits[i, : it["k"]] / temps[it["qtype"]])
     return {q: np.stack(v) for q, v in out.items()}
 
 
-def binary_metrics(pv, yv, pt, yt, pp):
+def logsumexp(z, axis=1):
+    m = z.max(axis=axis, keepdims=True)
+    return (m + np.log(np.exp(z - m).sum(axis=axis, keepdims=True))).squeeze(axis)
+
+
+def binary_metrics(sv, yv, st, yt, sp):
+    """Scores are log-odds of the positive class; thresholds are chosen on validation negatives."""
+    pv, pt, pp = sv, st, sp
+    prob = 1 / (1 + np.exp(-np.clip(st, -50, 50)))
     from sklearn.metrics import roc_auc_score, average_precision_score
     e = np.linspace(0, 1, 11)
-    ece = sum(((pt > lo) & (pt <= hi)).mean() * abs(yt[(pt > lo) & (pt <= hi)].mean() - pt[(pt > lo) & (pt <= hi)].mean())
-              for lo, hi in zip(e[:-1], e[1:]) if ((pt > lo) & (pt <= hi)).any())
+    ece = sum(((prob > lo) & (prob <= hi)).mean() * abs(yt[(prob > lo) & (prob <= hi)].mean() - prob[(prob > lo) & (prob <= hi)].mean())
+              for lo, hi in zip(e[:-1], e[1:]) if ((prob > lo) & (prob <= hi)).any())
     r = {"auroc": roc_auc_score(yt, pt), "auprc": average_precision_score(yt, pt), "ece": ece}
     neg = np.sort(pv[yv == 0])
     for f in (0.01, 0.001):
@@ -173,18 +180,23 @@ def evaluate(a):
         Y[p] = np.array([r["y"] for r in rows])
         print(p, len(rows), f"{T[p]:.0f} flows/s (3 questions each)", flush=True)
     has_cat = "category" in P["test"]
+    # log-odds per binary task
     for dq in P.values():
-        if "attack" not in dq:
-            dq["attack"] = np.stack([dq["category"][:, 0], 1 - dq["category"][:, 0]], 1)
-        if "dos" not in dq and "category" in dq:
-            dq["dos"] = np.stack([1 - dq["category"][:, 3], dq["category"][:, 3]], 1)
+        if "attack" in dq:
+            dq["attack_lo"] = dq["attack"][:, 1] - dq["attack"][:, 0]
+        else:
+            z = dq["category"]
+            dq["attack_lo"] = logsumexp(z[:, 1:]) - z[:, 0]
+        if "category" in dq:
+            z = dq["category"]
+            dq["dos_lo"] = z[:, 3] - logsumexp(np.delete(z, 3, axis=1))
     res = {"ckpt": a.ckpt, "max_len": max_len, "throughput_flows_per_s": T["test"]}
     pool = P.get("benign_pool")
-    res["t1"] = binary_metrics(P["val"]["attack"][:, 1], (Y["val"] > 0).astype(int), P["test"]["attack"][:, 1],
-                               (Y["test"] > 0).astype(int), pool["attack"][:, 1] if pool else None)
+    res["t1"] = binary_metrics(P["val"]["attack_lo"], (Y["val"] > 0).astype(int), P["test"]["attack_lo"],
+                               (Y["test"] > 0).astype(int), pool["attack_lo"] if pool else None)
     if has_cat:
-      res["t3"] = binary_metrics(P["val"]["dos"][:, 1], (Y["val"] == 3).astype(int), P["test"]["dos"][:, 1],
-                               (Y["test"] == 3).astype(int), pool["dos"][:, 1] if pool else None)
+      res["t3"] = binary_metrics(P["val"]["dos_lo"], (Y["val"] == 3).astype(int), P["test"]["dos_lo"],
+                               (Y["test"] == 3).astype(int), pool["dos_lo"] if pool else None)
     if has_cat:
       pred = P["test"]["category"].argmax(1)
       res["t2"] = {"macro_f1": float(f1_score(Y["test"], pred, average="macro")), "acc": float(accuracy_score(Y["test"], pred)),
@@ -280,6 +292,7 @@ if __name__ == "__main__":
     t.add_argument("--micro-batch", type=int, default=32); t.add_argument("--grad-accum", type=int, default=2)
     t.add_argument("--loss", default="rlcd")
     t.add_argument("--oversample", type=int, default=0)
+    t.add_argument("--no-amp", action="store_true", help="train in fp32 (slower; avoids fp16 overflow)")
     e = sub.add_parser("eval"); e.add_argument("data"); e.add_argument("ckpt")
     e.add_argument("--pool-n", type=int, default=0); e.add_argument("--max-len", type=int, default=0)
     e.add_argument("--out", default="")
