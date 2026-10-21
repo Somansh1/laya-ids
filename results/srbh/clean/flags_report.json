@@ -1,0 +1,156 @@
+{
+  "rules": {
+    "zap_marker": "owasp\\.org|zaproxy|\\bzap\\b",
+    "scanner_user_agent": "user-agent:[^\\n]*(sqlmap|nikto|nmap|masscan|zgrab|dirbuster|gobuster|wpscan|acunetix|nessus|openvas|w3af|burp|nuclei|wfuzz|ffuf)",
+    "null_byte": "%00|\\\\x00",
+    "trace_track_method": "^(trace|track) ",
+    "path_traversal": "\\.\\./|\\.\\.%2f|%2e%2e|\\.\\.\\\\\\\\|%252e%252e",
+    "sensitive_file": "/etc/passwd|/etc/shadow|win\\.ini|boot\\.ini|/proc/self|wp-config\\.php\\.|\\.env\\b|\\.git/|\\.svn/|\\.htaccess|\\.htpasswd",
+    "backup_file_probe": "copy%20of|%20-%20copy|\\.(bak|old|orig|save|swp|tmp)(\\?|\\s|$)|~(\\?|\\s|$)",
+    "sql_injection": "union(\\s|%20|\\+|/\\*\\*/)+(all(\\s|%20|\\+)+)?select|(\\s|%20|')or(\\s|%20|\\+)+\\d+=\\d+|sleep\\(\\d|benchmark\\(|waitfor(\\s|%20)+delay|information_schema",
+    "xss": "<script|%3cscript|javascript:|onerror=|onload=|alert\\(|%3csvg",
+    "command_injection": "(;|%3b|\\||%7c)(\\s|%20)*(cat|id|whoami|uname|wget|curl|nc|bash|sh)\\b|\\$\\(|`[^`]+`",
+    "crlf_injection": "%0d%0a|%0a|%0d"
+  },
+  "rule_hit_rate": {
+    "zap_marker": {
+      "labelled_attack": 0.007227527076298343,
+      "labelled_normal": 0.15714710911648155,
+      "normal_hits": 26927
+    },
+    "scanner_user_agent": {
+      "labelled_attack": 0.0067535908745738615,
+      "labelled_normal": 0.00011672084459203147,
+      "normal_hits": 20
+    },
+    "null_byte": {
+      "labelled_attack": 0.0005331782269400417,
+      "labelled_normal": 0.011257725460901435,
+      "normal_hits": 1929
+    },
+    "trace_track_method": {
+      "labelled_attack": 0.002568949638892928,
+      "labelled_normal": 0.013376208790246806,
+      "normal_hits": 2292
+    },
+    "path_traversal": {
+      "labelled_attack": 0.02559794053177796,
+      "labelled_normal": 0.0015932395286812296,
+      "normal_hits": 273
+    },
+    "sensitive_file": {
+      "labelled_attack": 0.005248304870233036,
+      "labelled_normal": 0.002982217579326404,
+      "normal_hits": 511
+    },
+    "backup_file_probe": {
+      "labelled_attack": 0.003721476311268372,
+      "labelled_normal": 0.012640867469317007,
+      "normal_hits": 2166
+    },
+    "sql_injection": {
+      "labelled_attack": 0.23722661151772684,
+      "labelled_normal": 0.0005310798428937431,
+      "normal_hits": 91
+    },
+    "xss": {
+      "labelled_attack": 0.0010744349118640233,
+      "labelled_normal": 0.012063099288586452,
+      "normal_hits": 2067
+    },
+    "command_injection": {
+      "labelled_attack": 0.003425266185190571,
+      "labelled_normal": 0.06737710754075016,
+      "normal_hits": 11545
+    },
+    "crlf_injection": {
+      "labelled_attack": 0.05419568179492565,
+      "labelled_normal": 0.0,
+      "normal_hits": 0
+    }
+  },
+  "any_rule": {
+    "labelled_attack": 0.345499491057147,
+    "labelled_normal": 0.2770719408925643
+  },
+  "suspect_normal_by_split_random": {
+    "train": 33223,
+    "test": 9433,
+    "val": 4820
+  },
+  "normal_by_split_random": {
+    "train": 119944,
+    "test": 34270,
+    "val": 17135
+  },
+  "suspect_normal_by_split_time": {
+    "train": 38671,
+    "test": 4535,
+    "val": 4270
+  },
+  "normal_by_split_time": {
+    "train": 119457,
+    "benign_pool": 21287,
+    "test": 17441,
+    "val": 13163,
+    "": 1
+  },
+  "suspect_normal_by_day": {
+    "2020-07-17": 2461,
+    "2020-07-18": 40480,
+    "2020-07-19": 4535
+  },
+  "examples": {
+    "zap_marker": [
+      "POST /blog/index.php/registration/ HTTP/1.1\nHost: test-site.com\nUser-Agent: Mozilla/5.0 (X11; Linux x86_64; rv:70.0) Gecko/20100101 Firefox/70.0\nReferer: http://test-site.com/blog/index.php/registrati",
+      "POST /blog/index.php/registration/ HTTP/1.1\nHost: test-site.com\nUser-Agent: Mozilla/5.0 (X11; Linux x86_64; rv:70.0) Gecko/20100101 Firefox/70.0\nReferer: http://test-site.com/blog/index.php/registrati",
+      "POST /c%3A%5C/index.php/registration HTTP/1.1\nHost: test-site.com\nUser-Agent: Mozilla/5.0 (X11; Linux x86_64; rv:70.0) Gecko/20100101 Firefox/70.0\nReferer: http://test-site.com/blog/index.php/registra"
+    ],
+    "scanner_user_agent": [
+      "GET %2F%2Fetc%2Fpasswd HTTP/1.1\nHost: 249.network5-175-62-15.static.network5.net\nUser-Agent: Mozilla/5.0 (compatible; Nmap Scripting Engine; https://nmap.org/book/nse.html)\nConnection: close",
+      "GET /sdk/../../../../../../../etc/vmware/hostd/vmInventory.xml HTTP/1.1\nHost: 249.network5-175-62-15.static.network5.net\nUser-Agent: Mozilla/5.0 (compatible; Nmap Scripting Engine; https://nmap.org/bo",
+      "GET %2E%2E%2F%2E%2E%2F%2E%2E%2F%2E%2E%2F%2E%2E%2F%2E%2E%2F%2E%2E%2F%2E%2E%2F%2E%2E%2F%2E%2E%2Fetc%2Fpasswd HTTP/1.1\nHost: 249.network5-175-62-15.static.network5.net\nUser-Agent: Mozilla/5.0 (compatible"
+    ],
+    "null_byte": [
+      "GET /%00 HTTP/1.1\nHost: test-site.com\nUser-Agent: Mozilla/5.0 (X11; Linux x86_64; rv:73.0) Gecko/20100101 Firefox/73.0\nAccept: text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.",
+      "GET /%00/index.php HTTP/1.1\nHost: test-site.com\nUser-Agent: Mozilla/5.0 (X11; Linux x86_64; rv:70.0) Gecko/20100101 Firefox/70.0\nCookie: wordpress_logged_in_1aefbe2f76edd740f8e362f39da3353b=rafael%7C1",
+      "GET /%00/index.php HTTP/1.1\nHost: test-site.com\nUser-Agent: Mozilla/5.0 (X11; Linux x86_64; rv:73.0) Gecko/20100101 Firefox/73.0\nAccept: text/html,application/xhtml+xml,application/xml;q=0.9,image/web"
+    ],
+    "trace_track_method": [
+      "TRACE / HTTP/1.1\nHost: 172.26.0.1\nCookie: wkwyCQpkcJIqUDg=BEtydRdIuaYSIPPNmTHWVpcaXcQP6U9ELqhPV61G",
+      "TRACE / HTTP/1.1\nHost: 172.26.0.1\nCookie: 81of0DgPHTgXsee=oiyNa0Az2kyGg8TyYUAZSnjg3rTYhqD2h6okiTYe",
+      "TRACE / HTTP/1.1\nHost: 172.26.0.1\nCookie: x7ZPX536lc9qxSv=b1eOm8JmfDR9j2Fe33thyYIOZyVPrTHoiAM1sSEm"
+    ],
+    "path_traversal": [
+      "GET /sdk/../../../../../../../etc/vmware/hostd/vmInventory.xml HTTP/1.1\nHost: 249.network5-175-62-15.static.network5.net\nUser-Agent: Mozilla/5.0 (compatible; Nmap Scripting Engine; https://nmap.org/bo",
+      "GET %2E%2E%2F%2E%2E%2F%2E%2E%2F%2E%2E%2F%2E%2E%2F%2E%2E%2F%2E%2E%2F%2E%2E%2F%2E%2E%2F%2E%2E%2Fetc%2Fpasswd HTTP/1.1\nHost: 249.network5-175-62-15.static.network5.net\nUser-Agent: Mozilla/5.0 (compatible",
+      "GET %2E%2E%2F%2E%2E%2F%2E%2E%2F%2E%2E%2F%2E%2E%2F%2E%2E%2F%2E%2E%2F%2E%2E%2F%2E%2E%2F%2E%2E%2Fboot%2Eini HTTP/1.1\nHost: 249.network5-175-62-15.static.network5.net\nUser-Agent: Mozilla/5.0 (compatible; "
+    ],
+    "sensitive_file": [
+      "GET /blog/?s=.git%2Findex HTTP/1.1\nHost: test-site.com\nUser-Agent: Mozilla/5.0 (X11; Linux x86_64; rv:70.0) Gecko/20100101 Firefox/70.0\nReferer: http://test-site.com/blog/index.php/search/.git/index\nC",
+      "GET /blog/?s=feed%2Frss2%2F.git%2Findex HTTP/1.1\nHost: test-site.com\nUser-Agent: Mozilla/5.0 (X11; Linux x86_64; rv:70.0) Gecko/20100101 Firefox/70.0\nReferer: http://test-site.com/blog/index.php/searc",
+      "GET /blog/?s=map%2F.git%2Findex HTTP/1.1\nHost: test-site.com\nUser-Agent: Mozilla/5.0 (X11; Linux x86_64; rv:70.0) Gecko/20100101 Firefox/70.0\nReferer: http://test-site.com/blog/index.php/search/map/.g"
+    ],
+    "backup_file_probe": [
+      "GET /blog~ HTTP/1.1\nHost: test-site.com\nUser-Agent: Mozilla/5.0 (X11; Linux x86_64; rv:70.0) Gecko/20100101 Firefox/70.0",
+      "GET /blog.orig HTTP/1.1\nHost: test-site.com\nUser-Agent: Mozilla/5.0 (X11; Linux x86_64; rv:70.0) Gecko/20100101 Firefox/70.0",
+      "GET /blog.tmp HTTP/1.1\nHost: test-site.com\nUser-Agent: Mozilla/5.0 (X11; Linux x86_64; rv:70.0) Gecko/20100101 Firefox/70.0"
+    ],
+    "sql_injection": [
+      "POST /blog/index.php/my-account/lost-password/ HTTP/1.1\nHost: test-site.com\nUser-Agent: Mozilla/5.0 (X11; Linux x86_64; rv:70.0) Gecko/20100101 Firefox/70.0 / sleep(15)\nReferer: http://test-site.com/b",
+      "POST /blog/index.php/my-account/lost-password/ HTTP/1.1\nHost: test-site.com\nUser-Agent: Mozilla/5.0 (X11; Linux x86_64; rv:70.0) Gecko/20100101 Firefox/70.0\nReferer: http://test-site.com/blog/index.ph",
+      "GET /blog/index.php/wp-json/oembed/1.0/embed?format=xml&url=http%3A%2F%2Ftest-site.com%2Fblog%2Findex.php%2Fvitae-dolores-quidem-possimus-aut-voluptatibus%2F HTTP/1.1\nHost: test-site.com\nUser-Agent: M"
+    ],
+    "xss": [
+      "GET /%27%22%3Cscript%3Ealert%281%29%3B%3C%2Fscript%3E HTTP/1.1\nHost: test-site.com\nUser-Agent: Mozilla/5.0 (X11; Linux x86_64; rv:73.0) Gecko/20100101 Firefox/73.0\nAccept: text/html,application/xhtml+",
+      "GET /%27%22%3Cscript%3Ealert%281%29%3B%3C%2Fscript%3E/index.php HTTP/1.1\nHost: test-site.com\nUser-Agent: Mozilla/5.0 (X11; Linux x86_64; rv:70.0) Gecko/20100101 Firefox/70.0\nCookie: wordpress_logged_i",
+      "GET /blog/%27%22%3Cscript%3Ealert%281%29%3B%3C%2Fscript%3E HTTP/1.1\nHost: test-site.com\nUser-Agent: Mozilla/5.0 (X11; Linux x86_64; rv:70.0) Gecko/20100101 Firefox/70.0\nCookie: wordpress_logged_in_1ae"
+    ],
+    "command_injection": [
+      "GET /blog%3Bcat+%2Fetc%2Fpasswd%3B HTTP/1.1\nHost: test-site.com\nUser-Agent: Mozilla/5.0 (X11; Linux x86_64; rv:73.0) Gecko/20100101 Firefox/73.0\nAccept: text/html,application/xhtml+xml,application/xml",
+      "GET /blog%3Bcat+%2Fetc%2Fpasswd%3B/index.php HTTP/1.1\nHost: test-site.com\nUser-Agent: Mozilla/5.0 (X11; Linux x86_64; rv:70.0) Gecko/20100101 Firefox/70.0\nCookie: wordpress_logged_in_1aefbe2f76edd740f",
+      "GET /blog%22%3Bcat+%2Fetc%2Fpasswd%3B%22 HTTP/1.1\nHost: test-site.com\nUser-Agent: Mozilla/5.0 (X11; Linux x86_64; rv:73.0) Gecko/20100101 Firefox/73.0\nAccept: text/html,application/xhtml+xml,applicati"
+    ],
+    "crlf_injection": []
+  }
+}

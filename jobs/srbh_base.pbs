@@ -7,4 +7,4 @@ cd "$PBS_O_WORKDIR"
 source ~/miniconda3/etc/profile.d/conda.sh
 conda activate laya-ids
 mkdir -p results
-python src/srbh_baselines.py prep_srbh "$SPLIT" "results/srbh_baselines_${SPLIT}.jsonl"
+python src/srbh_baselines.py prep_srbh "$SPLIT" "results/srbh_baselines_${SPLIT}${CLEAN:+_clean_$CLEAN}.jsonl" "$CLEAN"

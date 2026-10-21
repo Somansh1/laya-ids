@@ -1,5 +1,7 @@
 """Text baselines for SR-BH 2020 attack-vs-normal (T1).
-Usage: python srbh_baselines.py PREP_DIR SPLIT(random|time) OUT_JSONL
+Usage: python srbh_baselines.py PREP_DIR SPLIT(random|time) OUT_JSONL [CLEAN]
+CLEAN: "" (published labels), "eval" (drop signature-flagged Normal rows from val/test/pool),
+       "all" (also drop them from train). Flags come from srbh_flag.py.
 """
 import sys, json, time
 from pathlib import Path
@@ -14,6 +16,12 @@ import xgboost as xgb
 
 prep, split, out = Path(sys.argv[1]), sys.argv[2], Path(sys.argv[3])
 df = pd.read_parquet(prep / "requests.parquet")
+clean = sys.argv[4] if len(sys.argv) > 4 else ""
+if clean:
+    suspect = pd.read_parquet(prep / "flags.parquet")["suspect_normal"].to_numpy()
+    sc = df[f"split_{split}"]
+    drop = suspect & (sc.isin(["val", "test", "benign_pool"]) | ((sc == "train") & (clean == "all")))
+    df = df[~drop]
 P = {s: df[df[f"split_{split}"] == s] for s in ("train", "val", "test", "benign_pool")}
 
 def ece(y, p, bins=10):
@@ -46,7 +54,7 @@ with out.open("a") as fo:
             f = score_fn(m)
             pv, pt, pp = f(P["val"]["text"]), f(P["test"]["text"]), None
             yv, yt = P["val"]["y"].to_numpy(), P["test"]["y"].to_numpy()
-            r = {"dataset": "srbh", "split": split, "model": name, "seed": seed, "fit_s": round(time.time() - t0, 1),
+            r = {"dataset": "srbh", "split": split, "clean": clean, "model": name, "seed": seed, "fit_s": round(time.time() - t0, 1),
                  "auroc": roc_auc_score(yt, pt), "auprc": average_precision_score(yt, pt)}
             if hasattr(m, "predict_proba"):
                 r["ece"] = ece(yt, pt)

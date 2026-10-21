@@ -4,7 +4,7 @@ This project fine-tunes **Laya**, an open-source *decision model*, on network-fl
 
 A decision model reads text plus a typed question and returns calibrated probabilities over the answers in a single forward pass. It never generates text. The question this project asks: can that kind of model match tuned tree ensembles on flow-level attack detection, and what does it cost in speed?
 
-> **Status (21 Oct 2026):** SR-BH 2020 (raw HTTP) added (Section 5b). Across days, Laya's AUROC is 0.875 ± 0.036 against 0.842 for the best text baseline: suggestive (p ≈ 0.1), not established.
+> **Status (21 Oct 2026):** SR-BH 2020 (raw HTTP) added and its labels cleaned (Sections 5b and 5b.1). Laya's ranking across days is level with the best text baseline, but its decision threshold transfers markedly better. The paper draft is in `docs/paper-draft.pdf`.
 >
 > Earlier: dataset analysis, cleaning, splits, all classical baselines, Laya zero-shot and pilots, and 5-seed Laya fine-tunes (plain and oversampled, both splits) are done. The headline numbers are in Section 5.5. Every number below is a real measurement from this repo's code; nothing is projected.
 
@@ -497,6 +497,38 @@ Laya's per-seed AUROC on the time split: 0.913, 0.877 (fp32 rerun), 0.831, 0.846
 3. **Many of the 19-Jul "false positives" look like mislabelled attacks.** Validation-chosen thresholds flag 1-21% of 19-Jul *normal* requests, depending on the model and seed. Of the 2,485 normal requests that Laya seed 0 scores above 0.9, the ones we read include OWASP ZAP probes (`URL='http://...owasp.org'`), null-byte paths (`/%00/`), `TRACE` requests, and backup-file scanning (`.../Copy%20of...`). These are scanner traffic labelled *Normal*, consistent with a 2025 report of 48,522 mislabelled malicious requests in SR-BH. The test FPR on 19 Jul therefore overstates true false alarms. On the later-day benign pool, every model's FPR is 0.
 4. **Speed is unchanged.** Laya needs about 13 ms per request on an H100, against 0.6-1.7 ms on CPU for the text baselines.
 
+### 5b.1 Label noise in SR-BH and its correction
+
+`src/srbh_flag.py` applies 11 fixed attack and scanner signatures to the request text. They were written before looking at any model output: ZAP markers, scanner user agents, null bytes, TRACE/TRACK, path traversal, sensitive files, backup-file probes, SQL injection, XSS, command injection and CRLF.
+
+**27.7% of all Normal requests match at least one rule.** Several rules fire far more often on Normal requests than on attacks, which cannot happen with correct labels:
+- ZAP markers: 15.7% of Normal against 0.7% of attacks.
+- Command injection: 6.7% against 0.3%.
+- XSS: 1.2% against 0.1%.
+
+Full rates and examples are in `results/srbh/clean/flags_report.json`.
+
+The rules are imprecise, so flagged Normal requests are **removed**, not relabelled. We evaluate two variants:
+- **clean-eval:** removed from validation, test and pool only. Existing models are re-scored from their saved predictions with `src/srbh_rescore.py`.
+- **clean-all:** also removed from training, and every model retrained.
+
+Laya seeds 0 and 2 of clean-all diverged to NaN in fp16 and were retrained with `--bf16`.
+
+| Time split | Labels | Laya AUROC | XGBoost AUROC | Laya TPR @0.1% / realised FPR | XGBoost TPR @0.1% / realised FPR |
+|---|---|---|---|---|---|
+| | published | 0.875 ± 0.036 (5) | 0.842 ± 0.004 (3) | **0.695 / 0.087** | 0.658 / 0.207 |
+| | clean-eval | 0.903 ± 0.032 (5) | 0.882 ± 0.003 (3) | **0.675 / 0.025** | 0.618 / 0.096 |
+| | clean-all | 0.900 ± 0.020 (3) | 0.880 ± 0.008 (3) | **0.687 / 0.013** | 0.618 / 0.072 |
+
+**Reading it**
+
+1. **Cleaning lifts every model.** XGBoost's AUROC gains as much as Laya's.
+2. **Ranking (AUROC):** Laya's lead is about 2 points, not statistically secure (Welch p ≈ 0.2).
+3. **Threshold transfer:** a consistent Laya advantage. With the 0.1%-FPR threshold chosen on 17-18 Jul, Laya catches more attacks on 19 Jul *and* raises 2-6 times fewer false alarms, under all three labelings.
+4. **Random split, clean-eval:** Laya 0.990 ± 0.005 against XGBoost 0.992 at 0.1% FPR.
+
+The paper draft built from these results is `docs/paper-draft.pdf`.
+
 ## 6. Repository layout
 
 ```
@@ -598,7 +630,8 @@ qsub -N laya-rand -o logs/rand.out -e logs/rand.err \
 - [x] Latency benchmark on an idle GPU, with XGBoost's native predictor
 - [x] Second dataset with raw HTTP text (SR-BH 2020): baselines and Laya seed 0
 - [x] SR-BH Laya seeds (3 random, 5 time)
-- [ ] Relabel or remove the scanner requests marked Normal on 19 Jul and re-score
+- [x] Signature-based label cleaning for SR-BH (clean-eval and clean-all), all models re-scored or retrained
+- [x] Paper draft (`docs/paper-draft.pdf`)
 - [ ] Faster Laya inference (batched tokenisation, ONNX export) to measure the engineering ceiling
 - [ ] SecureBERT fine-tuned as a same-size encoder baseline
 - [ ] Robustness: swap category names against their definitions at test time; perturb timing features

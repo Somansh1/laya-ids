@@ -67,6 +67,9 @@ def build_srbh(a):
     import pandas as pd
     out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
     df = pd.read_parquet(Path(a.prep) / "requests.parquet")
+    if a.drop_suspect:
+        # drop signature-flagged Normal rows from every split (srbh_flag.py)
+        df = df[~pd.read_parquet(Path(a.prep) / "flags.parquet")["suspect_normal"].to_numpy()]
     q = {"attack": {"type": "noul", "instructions": "Is this HTTP request an attack on the web server?"}}
     for part in ("train", "val", "test", "benign_pool"):
         d = df[df[f"split_{a.split}"] == part]
@@ -83,6 +86,19 @@ def build_srbh(a):
 # ------------------------------------------------------------------ train
 def train(a):
     from laya.train import TrainConfig, finetune
+    if a.bf16:
+        # Laya autocasts to fp16, which overflowed to NaN on some SR-BH runs; bf16 keeps fp32's range at fp16 speed
+        import torch, laya.train as lt
+        def _forward_bf16(model, batch, device, amp, detach_encoder):
+            args = (batch["input_ids"].to(device), batch["attention_mask"].to(device),
+                    batch["marker_pos"].to(device), batch["marker_mask"].to(device), batch["qtype"].to(device))
+            kwargs = {"detach_encoder": detach_encoder}
+            if "option_ids" in batch:
+                kwargs.update(position_ids=batch["position_ids"].to(device), option_ids=batch["option_ids"].to(device))
+            with torch.autocast(device.type, dtype=torch.bfloat16, enabled=amp):
+                logits, _act = model(*args, **kwargs)
+            return logits.float()
+        lt._forward = _forward_bf16
     src = Path(a.data) / "train.jsonl"
     if a.frac < 1.0 or a.oversample:
         lines = src.read_text().splitlines()
@@ -293,10 +309,11 @@ if __name__ == "__main__":
     t.add_argument("--loss", default="rlcd")
     t.add_argument("--oversample", type=int, default=0)
     t.add_argument("--no-amp", action="store_true", help="train in fp32 (slower; avoids fp16 overflow)")
+    t.add_argument("--bf16", action="store_true", help="autocast to bf16 instead of Laya's fp16")
     e = sub.add_parser("eval"); e.add_argument("data"); e.add_argument("ckpt")
     e.add_argument("--pool-n", type=int, default=0); e.add_argument("--max-len", type=int, default=0)
     e.add_argument("--out", default="")
-    bs_ = sub.add_parser("build_srbh"); bs_.add_argument("prep"); bs_.add_argument("split"); bs_.add_argument("out")
+    bs_ = sub.add_parser("build_srbh"); bs_.add_argument("prep"); bs_.add_argument("split"); bs_.add_argument("out"); bs_.add_argument("--drop-suspect", action="store_true")
     bn = sub.add_parser("bench"); bn.add_argument("out"); bn.add_argument("--prep", default="prep")
     bn.add_argument("--ckpts", nargs="+", required=True, help="name:ckpt_dir:data_dir")
     a = ap.parse_args()
