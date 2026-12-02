@@ -61,13 +61,12 @@ A full random-split Laya run took 3.6 h on one H100. `setup_env.sh` installs the
 - `src/`: pipeline code (prep, baselines, Laya fine-tune and eval, SR-BH cleaning)
 - `jobs/`: PBS job scripts, `setup_env.sh`, `requirements.txt`
 - `results/`: every result file quoted above
-- `data/sample/`: 100-row samples and 3 serialised training rows, for reading the schema only
-- `docs/`: detailed results, paper draft
+- `docs/`: detailed results (the paper is in preparation)
 
 ## Data
 
-- **CIC-UNSW-NB15** (Canadian Institute for Cybersecurity, from UNSW-NB15): full data is not included; download it from the publisher. The 100-row samples are for illustration, and the publisher's terms apply to them.
-- **SR-BH 2020** ([doi:10.7910/DVN/OGOIXX](https://doi.org/10.7910/DVN/OGOIXX)): CC0. Only a small sample is included.
+- **CIC-UNSW-NB15** (Canadian Institute for Cybersecurity, from UNSW-NB15): full data is not included; download it from the publisher. No data is bundled; the publisher's terms apply.
+- **SR-BH 2020** ([doi:10.7910/DVN/OGOIXX](https://doi.org/10.7910/DVN/OGOIXX)): CC0. Not bundled here; download it from the Dataverse record.
 - **Laya** model and code: Apache-2.0 ([code](https://github.com/NandhaKishorM/laya), [weights](https://huggingface.co/convaiinnovations/laya)). No weights are stored here.
 
 ## Limitations

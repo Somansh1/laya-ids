@@ -1,6 +1,5 @@
 # full dataset and generated artefacts stay out of git
 data/*
-!data/sample/
 prep/
 laya_data/
 ckpt/

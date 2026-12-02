@@ -4,7 +4,7 @@ This project fine-tunes **Laya**, an open-source *decision model*, on network-fl
 
 A decision model reads text plus a typed question and returns calibrated probabilities over the answers in a single forward pass. It never generates text. The question this project asks: can that kind of model match tuned tree ensembles on flow-level attack detection, and what does it cost in speed?
 
-> **Status (21 Oct 2026):** SR-BH 2020 (raw HTTP) added and its labels cleaned (Sections 5b and 5b.1). Laya's ranking across days is level with the best text baseline, but its decision threshold transfers markedly better. The paper draft is in `docs/paper-draft.pdf`.
+> **Status (21 Oct 2026):** SR-BH 2020 (raw HTTP) added and its labels cleaned (Sections 5b and 5b.1). Laya's ranking across days is level with the best text baseline, but its decision threshold transfers markedly better. The paper is in preparation.
 >
 > Earlier: dataset analysis, cleaning, splits, all classical baselines, Laya zero-shot and pilots, and 5-seed Laya fine-tunes (plain and oversampled, both splits) are done. The headline numbers are in Section 5.5. Every number below is a real measurement from this repo's code; nothing is projected.
 
@@ -59,18 +59,11 @@ Sources: repository [NandhaKishorM/laya](https://github.com/NandhaKishorM/laya),
 | `Label.csv` | 447,915 | 1 | Numeric labels for `Data.csv` |
 | `Readme.txt` | | | Label mapping: 0 Benign, 1 Analysis, 2 Backdoor, 3 DoS, 4 Exploits, 5 Fuzzers, 6 Generic, 7 Reconnaissance, 8 Shellcode, 9 Worms |
 
-The full dataset requires registration at [unb.ca/cic/datasets/cic-unsw-nb15.html](https://www.unb.ca/cic/datasets/cic-unsw-nb15.html). This repo ships only small samples.
+The full dataset requires registration at [unb.ca/cic/datasets/cic-unsw-nb15.html](https://www.unb.ca/cic/datasets/cic-unsw-nb15.html). This repo ships no dataset files; download them from the publisher.
 
-### 2.2 Samples in this repo (`data/sample/`)
+### 2.2 Data files
 
-| File | What it is |
-|---|---|
-| `CICFlowMeter_out_head100.csv` | First 100 rows of the full file, all 84 columns. Labels in these rows: 73 Benign, 19 Exploits, 4 Reconnaissance, 3 DoS, 1 Generic |
-| `Data_head100.csv` + `Label_head100.csv` | First 100 rows of the publisher's 80/20 subset and their labels |
-| `Readme.txt` | The publisher's label mapping |
-| `laya_train_sample.jsonl` | Three training rows exactly as Laya sees them (Section 3.3) |
-
-The sample is for reading the schema and running the code end to end. It is too small for meaningful metrics.
+No dataset files are bundled. Download `CICFlowMeter_out.csv`, `Data.csv`, `Label.csv` and `Readme.txt` from the publisher (link above) into `data/`.
 
 ### 2.3 What exploration found
 
@@ -143,7 +136,7 @@ flowchart TB
 
 ### 3.3 How a flow becomes text
 
-Each flow is written as `feature=value` pairs, in XGBoost-importance order so the most informative features come first. Values use 4 significant digits. One real training row, from `data/sample/laya_train_sample.jsonl`, truncated:
+Each flow is written as `feature=value` pairs, in XGBoost-importance order so the most informative features come first. Values use 4 significant digits. One real training row, truncated:
 
 ```json
 {
@@ -449,7 +442,7 @@ Laya reads text, and CIC-UNSW-NB15 gives it only numbers. To test it on text, we
 
 The dataset holds 907,814 HTTP requests to a WordPress honeypot over 12 days in July 2020. They were tagged by ModSecurity CRS 3.3 and then manually reviewed. Each request carries 13 CAPEC attack labels. After cleaning, SQL injection makes up 66% of the attacks.
 
-**Model input.** The request only: method, URL, protocol, request headers and body. A sample is in `data/sample/srbh_laya_train_sample.jsonl`. We exclude IPs, ports, timestamps and response fields: a WAF would not have them, or they leak the outcome. Requests average 248 Laya tokens, and only 0.16% exceed the 512-token limit.
+**Model input.** The request only: method, URL, protocol, request headers and body. We exclude IPs, ports, timestamps and response fields: a WAF would not have them, or they leak the outcome. Requests average 248 Laya tokens, and only 0.16% exceed the 512-token limit.
 
 **Task.** T1 only, attack vs normal, asked as one `noul` question: *"Is this HTTP request an attack on the web server?"*
 
@@ -527,7 +520,7 @@ Laya seeds 0 and 2 of clean-all diverged to NaN in fp16 and were retrained with 
 3. **Threshold transfer:** a consistent Laya advantage. With the 0.1%-FPR threshold chosen on 17-18 Jul, Laya catches more attacks on 19 Jul *and* raises 2-6 times fewer false alarms, under all three labelings.
 4. **Random split, clean-eval:** Laya 0.990 ± 0.005 against XGBoost 0.992 at 0.1% FPR.
 
-The paper draft built from these results is `docs/paper-draft.pdf`.
+The paper built from these results is in preparation.
 
 ## 6. Repository layout
 
@@ -548,7 +541,7 @@ laya-ids-showcase/
 │   ├── baselines.pbs         qsub -v SPLIT=random|time
 │   ├── laya_build.pbs
 │   └── laya_gpu.pbs          generic GPU runner: qsub -v CMD="...",CMD2="...",CMD3="..."
-├── data/sample/              100-row samples of the dataset and 3 serialised Laya rows
+├── data/                     not bundled; download the datasets here (git-ignored)
 └── results/
     ├── explore_report.json   exploration output (includes the XGBoost importance order)
     ├── prep_report.json      cleaning counts, class-by-day table, split sizes
@@ -572,7 +565,7 @@ On a cluster whose compute nodes have no internet, run this on the login node. I
 
 ### 7.2 Data
 
-Register at the CIC dataset page, download `CICFlowMeter_out.csv`, `Data.csv`, `Label.csv` and `Readme.txt`, and put them in `data/`. To try the code without the full download, point the scripts at the samples, renamed to the expected file names.
+Register at the CIC dataset page, download `CICFlowMeter_out.csv`, `Data.csv`, `Label.csv` and `Readme.txt`, and put them in `data/`.
 
 ### 7.3 Run each step directly
 
@@ -631,7 +624,7 @@ qsub -N laya-rand -o logs/rand.out -e logs/rand.err \
 - [x] Second dataset with raw HTTP text (SR-BH 2020): baselines and Laya seed 0
 - [x] SR-BH Laya seeds (3 random, 5 time)
 - [x] Signature-based label cleaning for SR-BH (clean-eval and clean-all), all models re-scored or retrained
-- [x] Paper draft (`docs/paper-draft.pdf`)
+- [ ] Paper (in preparation)
 - [ ] Faster Laya inference (batched tokenisation, ONNX export) to measure the engineering ceiling
 - [ ] SecureBERT fine-tuned as a same-size encoder baseline
 - [ ] Robustness: swap category names against their definitions at test time; perturb timing features
@@ -650,4 +643,4 @@ qsub -N laya-rand -o logs/rand.out -e logs/rand.err \
 - G. Engelen, V. Rimmer, W. Joosen. *Troubleshooting an Intrusion Detection Dataset: the CICIDS2017 Case Study.* IEEE SPW 2021.
 - D. Arp et al. *Dos and Don'ts of Machine Learning in Computer Security.* USENIX Security 2022.
 
-**Data use.** UNSW-NB15 and CIC-UNSW-NB15 are distributed for research. The 100-row samples are included for illustration only; cite the publishers above when using the data.
+**Data use.** UNSW-NB15 and CIC-UNSW-NB15 are distributed for research. No dataset files are bundled; cite the publishers above when using the data.
